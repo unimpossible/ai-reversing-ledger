@@ -1,0 +1,47 @@
+# Words that suggest a passage in the notes is about a catalog vector.
+# Case-insensitive regular expressions. scan_notes.py needs one of these AND one of the
+# surface's terms in the same paragraph. Add to this file when a backfill shows a miss;
+# keys must match catalog.yaml in the ledger tool.
+file-write:
+  write-sinks: ['O_CREAT', 'O_WRONLY', '\bfopen\b', 'ofstream', 'CreateFile', '\brename\b', 'write sink', 'writer', 'list_xrefs', 'xrefs? to']
+  path-traversal: ['(?<!\.)\.\./', 'traversal', 'canonicali[sz]', 'containment', 'realpath', 'absolute path', 'path component']
+  link-following: ['symlink', 'hardlink', 'hard link', 'junction', 'reparse', 'O_NOFOLLOW', 'protected_symlinks', 'protected_hardlinks', 'mount point', 'link follow']
+  toctou: ['TOCTOU', 'race (window|condition)', '\brace\b', 'swap', 'check.{0,20}(then|and).{0,20}open', 'inotify']
+  temp-file: ['mkstemp', 'O_EXCL', 'CREATE_NEW', 'predictable', 'temp file', 'tmp file', '_tmp\b']
+  create-permissions: ['umask', '\b0666\b', '\b0777\b', '\b0664\b', 'world.?writable', 'Everyone', 'DACL', 'writable by', 'creates? .{0,30}(mode|perm)']
+  indirect-config: ['getenv', 'environment variable', 'config.?dir', 'config file.{0,40}(path|dir|location)', 'redirect', 'command.?line (arg|option)']
+  delegated-write: ['on behalf', 'broker', 'confused deputy', 'asks? .{0,30}to write', '(helper|installer|updater|watchdog) (writes|creates)']
+file-read:
+  read-sinks: ['O_RDONLY', 'reads? (the|from) .{0,40}(file|path)', 'opens? .{0,30}for read']
+  path-traversal: ['(?<!\.)\.\./', 'traversal', 'canonicali[sz]', 'containment']
+  link-following: ['symlink', 'O_NOFOLLOW', '/proc/\S*/root', 'namespace', 'unshare', 'mount view', 'junction']
+  toctou: ['TOCTOU', 'race', 'swap']
+  output-leak: ['disclos', 'leak', 'archive', 'journal', '\blogs?\b', 'readable by', 'exfil']
+perm-change:
+  chmod-chown-sinks: ['chmod', 'chown', 'fchmod', 'SetSecurityInfo', 'SetNamedSecurityInfo', 'fowner']
+  link-following: ['symlink', 'O_NOFOLLOW', 'junction', 'follow']
+  toctou: ['TOCTOU', 'race', 'swap']
+  default-permissions: ['umask', 'default (mode|perm)', 'inherit', '0777', '1777', 'world.?writable']
+code-exec:
+  command-injection: ['system\(', 'popen', 'execv', 'execve', 'CreateProcess', 'shell', 'injection', 'argv']
+  search-path: ['ld\.so\.preload', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'dlopen', 'LoadLibrary', 'DLL', 'plugin', 'search path', 'rpath']
+  config-exec: ['elevated', 'datasource', 'launcher', 'runs? (a |the )?command', 'exec.{0,30}config', 'restart file']
+  privileged-helper: ['setuid', 'cap_setuid', 'cap_sys_admin', 'secure_getenv', 'SERVICE_CHANGE_CONFIG', 'ImagePath', 'exec(-| )gated', '0750']
+  handler-dispatch: ['dispatch', 'opcode', 'message type', 'content.?type', 'handler (table|registry)', 'contentTypes?']
+mem-safety:
+  parser-input: ['pars(e|er)', 'fuzz', 'protobuf', 'framing', 'tokeni[sz]er']
+  integer-arithmetic: ['underflow', 'overflow', 'integer', 'signed', 'wrap']
+  bounds: ['out.of.bounds', '\bOOB\b', 'memcpy', 'bounds.?check', 'over.?read', 'overflow']
+  lifetime: ['use.after.free', 'UAF', 'double free', 'lifetime', 'dangling']
+integrity:
+  unauth-ingest: ['unauth', 'no auth', 'without auth', 'MetricsIngestAuthorization']
+  identity-spoof: ['spoof', 'impersonat', 'identity', 'Identification', 'pretend']
+  shared-state: ['shared memory', '\bshm\b', 'queue', 'ring', 'forg']
+control:
+  missing-auth: ['no peer', 'peer check', 'SO_PEERCRED', 'unauth', 'any (local )?user', 'no auth']
+  weak-acl: ['ACL', 'DACL', 'SDDL', 'permission', 'ACCESS_DENIED', 'mode 0', 'owned by', 'GENERIC_ALL']
+  exposed-dispatch: ['registry', 'dispatch', 'handler', 'registered']
+dos:
+  crash: ['crash', 'segfault', 'SIGSEGV', 'abort', 'OOB read', 'DoS']
+  resource-exhaustion: ['exhaust', 'flood', 'fill (the )?(disk|queue|ring)', 'slots? (full|exhaust)', 'OOM']
+  state-poisoning: ['poison', 'stuck', 'persist', 'until (restart|reboot|cleared)']

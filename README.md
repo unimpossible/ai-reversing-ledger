@@ -48,8 +48,10 @@ pip install -r requirements.txt
 
 # try the fictional example
 python ledger.py build --root examples/acme-agent/ledger
-#   5 claims, 4 surfaces; 0 errors, 0 warnings
-# open examples/acme-agent/ledger/build/grid.html
+#   8 vectors, 5 claims, 5 surfaces; 0 errors, 0 warnings
+# open examples/acme-agent/ledger/build/grid.html (v0.2 claims)
+# or the v0.3 drill-down map (Node 18+, no npm install needed):
+cd viz && npm install && npm start        # http://127.0.0.1:8077
 
 # start a real engagement (keep it OUTSIDE this repo)
 python ledger.py init E:\Projects\hackerone\acme --name acme --tiers unpriv svc-user admin cluster --docs ../notes --staging ../staging
@@ -57,7 +59,7 @@ python ledger.py new surface --root E:\Projects\hackerone\acme\ledger --platform
 python ledger.py build --root E:\Projects\hackerone\acme\ledger
 ```
 
-`init` creates `<engagement>/ledger/` with the four record folders, `evidence/` and `ledger.yaml`,
+`init` creates `<engagement>/ledger/` with the record folders (sweeps, surfaces, claims, assumptions, vectors), `evidence/` and `ledger.yaml`,
 plus `<engagement>/AGENTS.md` (and a `CLAUDE.md` that imports it). If an `AGENTS.md` already exists,
 it writes `AGENTS.ledger.md` instead for you to merge. Fill in the "Engagement" section of the
 handoff before the first agent starts.
@@ -65,6 +67,7 @@ handoff before the first agent starts.
 `build` writes, under `<ledger>/build/`:
 - `grid.html`: surface × primitive grid, claim details, what-if assumption toggles. It contains
   engagement detail, so keep it local.
+- `ledger.json`: the v0.3 model with computed statuses, for `viz/`. Keep it local too.
 - `REVIEW.md`: the reviewer queue: schema errors, contested, open, what each assumption would
   reopen, closures with known holes, weak closures, sweep blind spots, build mix, and scripts no
   claim cites.
@@ -106,8 +109,29 @@ and verdict (`build/ezcov/<program>.<verdict>.ezcov`) for NCC Group's Cartograph
 next to real coverage and use its set operations. Use `--ezcov-relative` if highlights land offset
 by the image base. The export script hasn't been run against a real Ghidra project yet.
 
+## v0.3: vectors and the map
+
+v0.3 breaks a claim into **goal → vector → candidate → check** ([docs/schema-v0.3.md](docs/schema-v0.3.md),
+reasoning in [docs/design/claims-v0.3.md](docs/design/claims-v0.3.md)). The vector catalog
+([catalog.yaml](catalog.yaml)) sets what "closed" has to cover. Facts carry scope, evidence level and
+who controls them. Attacker preconditions must link to something on the map. `ledger.py migrate`
+converts a v0.2 ledger ([docs/migrate.md](docs/migrate.md)), and [viz/](viz/README.md) draws the
+drill-down map, where you can triage, flag follow-ups and read the cited evidence.
+
+## Backfilling from notes
+
+[skills/backfill-ledger](skills/backfill-ledger/SKILL.md) is an agent skill for turning an
+engagement's existing notes and scripts into ledger records. It works from scratch, or it fills in the
+"not started" catalog rows of an existing ledger. `scan_notes.py` finds the passages that bear on each
+row. The agent decides, and writes its decisions to one reviewable YAML file. `ledger.py add` turns
+that file into records, and `scan_notes.py cite-check` confirms every citation resolves.
+`backfill-ledger.skill` is the same folder packaged for installing as a skill.
+
 ## Status
 
-v0.2.1 (December 2026): stricter reference checks, `builds_on`, `new --slug`, fixes from the conversion test. v0.2: naming standard, `ledger.py new`. v0.1: first schema, extracted from one
+v0.3.2 (December 2026): `ledger.py add` (bulk records from a decisions file), backfill-ledger
+skill. v0.3.1: editable map (not feasible, n/a, notes, facts), follow-ups and
+`build/TODO.md`, evidence docs rendered in the viewer. v0.3.0: vectors, candidates and checks with computed statuses; scoped facts;
+`needs` links; vector catalog; `migrate`; `ledger.json`; `viz/` map. v0.2.1: stricter reference checks, `builds_on`, `new --slug`, fixes from the conversion test. v0.2: naming standard, `ledger.py new`. v0.1: first schema, extracted from one
 engagement's notes. Expect the schema to move.
 Untested: `tools/ExportFunctionRanges.py`, `scripts/run_evidence.ps1`.

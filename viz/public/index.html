@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ledger map</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/vendor/easymde.css">
+<link rel="stylesheet" href="/vendor/fa/css/font-awesome.min.css">
+<link rel="stylesheet" href="/vendor/hljs-light.css" media="(prefers-color-scheme: light)">
+<link rel="stylesheet" href="/vendor/hljs-dark.css" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="title"><b id="eng">ledger</b> <span id="crumbs"></span></div>
+  <div id="totals"></div>
+  <div class="tools">
+    <input id="q" type="search" placeholder="Find (id, title, function)">
+    <label class="toggle"><input id="hideclosed" type="checkbox"> Hide closed</label>
+    <label class="toggle"><input id="hidens" type="checkbox"> Hide not started</label>
+    <button id="expand">Expand found/open</button>
+    <button id="collapse">Collapse</button>
+    <button id="todobtn">To-do</button>
+    <button id="reload" title="Reload ledger.json">Reload</button>
+  </div>
+</header>
+<section id="env">
+  <div class="env-head">
+    <b>Environment</b>
+    <span class="hint">Facts about the target that verdicts rest on. Hover to find them on the map; click to ask
+      "what if this is false?"; right-click for the record.</span>
+  </div>
+  <div id="facts"></div>
+</section>
+<div id="whatif" hidden></div>
+<main>
+  <div id="canvas"><svg id="map"></svg></div>
+  <aside id="panel"><div class="empty">Click a node to see its record.</div></aside>
+</main>
+<footer id="legend"></footer>
+<div id="errors" hidden></div>
+<div id="toast" hidden></div>
+
+<!-- one form dialog, reused for every edit -->
+<dialog id="dlg">
+  <form method="dialog" id="dlgform">
+    <h2 id="dlgtitle"></h2>
+    <div id="dlgbody"></div>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" id="dlgok" class="primary">Save</button></menu>
+  </form>
+</dialog>
+
+<dialog id="docdlg" class="wide">
+  <div class="dochead">
+    <div><b id="docpath"></b> <span id="docnote" class="hint"></span></div>
+    <div class="docnav"><span id="dochits" class="hint"></span>
+      <button id="docprev" title="Previous match">↑</button><button id="docnext" title="Next match">↓</button>
+      <button id="docclose">Close</button></div>
+  </div>
+  <article id="doc" class="markdown"></article>
+</dialog>
+
+<dialog id="tododlg" class="wide">
+  <div class="dochead">
+    <b>To-do</b>
+    <div class="docnav">
+      <a class="btn" href="/api/todo.md" download>Markdown</a>
+      <a class="btn" href="/api/todo.csv" download>CSV</a>
+      <a class="btn" href="/api/todo.json" download>JSON</a>
+      <button id="todocopy">Copy as Markdown</button>
+      <button id="todoclose">Close</button>
+    </div>
+  </div>
+  <div id="todolist"></div>
+</dialog>
+
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
+<script src="/vendor/highlight.js"></script>
+<script src="/vendor/easymde.js"></script>
+<script src="app.js"></script>
+<script src="edit.js"></script>
+</body>
+</html>

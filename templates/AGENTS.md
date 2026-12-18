@@ -48,7 +48,7 @@ a query over the grid:
 4. **Work each claim to a verdict** with `{{TOOL}}/docs/closure-checklists.md`.
 5. **Report back as claims:** which changed, which are still open, which assumptions you leaned on.
 
-## Rules for claims
+## Rules for claims (v0.2 ledgers)
 
 Create every record with `python {{TOOL}}/ledger.py new <claim|surface|assumption|sweep> --root ledger
 --platform <linux|windows|...> --title "<title>"`: it picks the next ID and the file name. Naming
@@ -72,6 +72,35 @@ fields are in `{{TOOL}}/docs/schema.md`.
 - **Cite evidence someone can re-run:** script path, saved output under `ledger/evidence/`,
   program:function address. "Confirmed live" with no saved output is a note, not evidence.
 - **Retract by editing the claim's verdict** and saying why, not by appending a correction to a doc.
+
+## Rules for vectors (v0.3 ledgers)
+
+If this engagement has notes but few ledger records, or the map shows many "not started" rows that
+the notes may already cover, use the backfill skill first: `{{TOOL}}/skills/backfill-ledger/SKILL.md`.
+
+If `ledger.yaml` says `schema: '0.3'`, record work as vectors, not claims. Fields:
+`{{TOOL}}/docs/schema-v0.3.md`. Create with `python {{TOOL}}/ledger.py new vector --root ledger
+--platform linux --surface S-L001 --primitive file-write --vector link-following --title "..."`.
+
+- **Work a goal vector by vector** from `{{TOOL}}/catalog.yaml`. A vector you skip stays "not
+  started" and keeps the goal open; to rule one out, write it with `applicable: false` and a reason.
+- **Enumerate, then list candidates.** Record how in `enumeration.method` (e.g. xrefs to
+  open/fopen/ofstream from the handler). Set `complete: true` only if the method covers every case.
+- **Three checks per candidate:** reach, control, effect, each `holds | fails | untested | disputed`
+  with an `evidence_level`. You never write the candidate's status; the build computes it.
+- **A guard is a fact about the target that makes a check fail.** Cite it with `applies: yes|no`
+  and a `why`. A host setting is not a property of a binary: `fs.protected_symlinks` only covers
+  links in sticky world-writable dirs, so check the directory every time.
+- **A guard scoped to one program can't close a candidate in another.** Record a separate fact.
+- **Attacker preconditions go in `needs:`** as `tier:X`, a goal (`S-L005:file-write@unpriv`) or a
+  candidate (`V-L010#c1`). Never assume credentials, group membership or another bug in prose. If
+  it isn't on the map, add it as a goal and work it.
+- **`asserted` decides nothing.** An asserted holds or fails counts as untested.
+- **Leave work for the next person as a follow-up**, on the record it's about:
+  `followups: [{text: "...", next: true, done: false, by: <you>, added: <date>}]`. Don't bury
+  next steps in prose; `build/TODO.md` collects them. Humans triage the same list in `viz/`.
+- **A check stamped `by:` a human reviewer** is a review decision. Don't overwrite it; add a
+  follow-up or a candidate that disputes it.
 
 ## Disagreements and review
 

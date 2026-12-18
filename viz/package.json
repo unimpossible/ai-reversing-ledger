@@ -1,0 +1,21 @@
+{
+  "name": "ledger-map",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Drill-down attack-surface map for an ai-reversing-ledger build (build/ledger.json)",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@highlightjs/cdn-assets": "^11.13.0",
+    "dompurify": "^3.5.1",
+    "easymde": "^2.21.0",
+    "font-awesome": "^4.7.0",
+    "marked": "^18.4.2",
+    "yaml": "^2.9.1"
+  }
+}

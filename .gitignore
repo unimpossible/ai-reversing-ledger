@@ -5,3 +5,4 @@ __pycache__/
 # Engagement data (claims, evidence, grid.html) does not belong in this repo.
 # Keep each engagement's ledger/ in that engagement's own folder.
 engagements/
+node_modules/

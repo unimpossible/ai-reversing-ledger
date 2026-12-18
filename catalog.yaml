@@ -1,0 +1,169 @@
+# Vector catalog: the ways in that every goal of a primitive is checked against.
+#
+# A goal (surface x primitive x attacker tier) is `closed` only when every vector listed
+# here for its primitive has a vector record that is closed or marked `applicable: false`.
+# A vector with no record shows as "not started" and keeps the goal open.
+#
+# Engagements may ADD vectors in ledger.yaml (`catalog_add:`). They cannot remove one:
+# to skip a vector, write its record with `applicable: false` and a reason, so the skip
+# is visible and reviewable. Bump `version` when you change this file.
+version: 1
+
+file-write:
+  write-sinks:
+    title: Write sinks
+    cwe: [CWE-73]
+    ask: Enumerate every write/create call (open/openat O_CREAT|O_WRONLY, fopen w/a, ofstream, CreateFile, rename, link, mkdir) the surface's input can reach, and where each path comes from.
+  path-traversal:
+    title: Path traversal
+    cwe: [CWE-22, CWE-23]
+    capec: [CAPEC-126]
+    ask: Can attacker-controlled bytes reach a path component (../, absolute paths, drive letters, NT object paths)?
+  link-following:
+    title: Link following
+    cwe: [CWE-59, CWE-61, CWE-62, CWE-64, CWE-65]
+    capec: [CAPEC-132]
+    ask: Can the attacker plant a symlink, hardlink, junction, mount point or object-manager link anywhere along the path before the privileged open?
+  toctou:
+    title: Check/use race
+    cwe: [CWE-367]
+    capec: [CAPEC-29, CAPEC-27]
+    ask: Is there a window between validating a path (exists, owner, realpath, guard) and opening it?
+  temp-file:
+    title: Insecure temp file
+    cwe: [CWE-377, CWE-379]
+    ask: Predictable names in shared or world-writable directories, created without O_EXCL / CREATE_NEW?
+  create-permissions:
+    title: Weak create permissions
+    cwe: [CWE-732, CWE-276]
+    ask: Does the privileged writer create files or directories that lower tiers can then modify?
+  indirect-config:
+    title: Indirect via config
+    cwe: [CWE-15]
+    ask: Can the attacker change a setting that later selects a write location (config file, env var, registry, command-line)?
+  delegated-write:
+    title: Delegated / confused deputy
+    cwe: [CWE-441]
+    ask: Does the surface ask another privileged component (helper, service, IPC peer, installer) to write on its behalf?
+
+file-read:
+  read-sinks:
+    title: Read sinks
+    cwe: [CWE-73]
+    ask: Enumerate every open-for-read whose path or result the attacker influences or receives.
+  path-traversal:
+    title: Path traversal
+    cwe: [CWE-22]
+    ask: Can attacker bytes reach a read path component?
+  link-following:
+    title: Link following
+    cwe: [CWE-59]
+    ask: Can a planted link or alternate root (namespace, /proc/<pid>/root) redirect a privileged read?
+  toctou:
+    title: Check/use race
+    cwe: [CWE-367]
+    ask: Window between checking and reading?
+  output-leak:
+    title: Leak through output
+    cwe: [CWE-200, CWE-532]
+    ask: Does privileged content reach logs, responses, archives or files the attacker can read?
+
+perm-change:
+  chmod-chown-sinks:
+    title: chmod / chown / ACL sinks
+    cwe: [CWE-732]
+    ask: Enumerate every chmod, chown, fchmodat, SetSecurityInfo, SetNamedSecurityInfo the surface reaches.
+  link-following:
+    title: Link following
+    cwe: [CWE-59]
+    ask: Can the target of a permission change be redirected by a link?
+  toctou:
+    title: Check/use race
+    cwe: [CWE-367]
+    ask: Window between checking the target and changing it?
+  default-permissions:
+    title: Default permissions
+    cwe: [CWE-276]
+    ask: umask, inherited ACLs or create modes that leave privileged objects writable?
+
+code-exec:
+  command-injection:
+    title: Command / argument injection
+    cwe: [CWE-78, CWE-88]
+    ask: Do attacker bytes reach exec*/system/popen/CreateProcess arguments or a shell?
+  search-path:
+    title: Library / binary search path
+    cwe: [CWE-426, CWE-427]
+    ask: Can the attacker place a library, plugin or binary where a privileged process will load it?
+  config-exec:
+    title: Exec via config or script
+    cwe: [CWE-94, CWE-15]
+    ask: Does a privileged component run commands, scripts or extensions named in data the attacker can influence?
+  privileged-helper:
+    title: Privileged helper abuse
+    cwe: [CWE-269, CWE-250]
+    ask: setuid/cap binaries, services or brokers the attacker can invoke with controlled env, argv or input.
+  handler-dispatch:
+    title: Message handler drives a privileged op
+    cwe: [CWE-749]
+    ask: Do message types the attacker can send reach handlers that exec, load or write?
+
+mem-safety:
+  parser-input:
+    title: Parser input validation
+    cwe: [CWE-20]
+    ask: Every parser the attacker feeds (framing, protobuf, text formats, ELF), fuzzed with structure-aware input?
+  integer-arithmetic:
+    title: Integer over/underflow
+    cwe: [CWE-190, CWE-191]
+    ask: Length and size arithmetic on attacker values before allocation or copy.
+  bounds:
+    title: Out-of-bounds read/write
+    cwe: [CWE-787, CWE-125]
+    ask: Copies and indexes bounded by attacker-supplied lengths.
+  lifetime:
+    title: Use-after-free / lifetime
+    cwe: [CWE-416]
+    ask: Object lifetimes across connections, retries and error paths.
+
+integrity:
+  unauth-ingest:
+    title: Unauthenticated ingest
+    cwe: [CWE-306]
+    ask: Data accepted with no caller authentication.
+  identity-spoof:
+    title: Identity spoofing
+    cwe: [CWE-290]
+    ask: Can the attacker claim another process, host or component identity?
+  shared-state:
+    title: Shared state forgery
+    cwe: [CWE-345]
+    ask: Shared memory, queues or files a privileged consumer trusts without verifying authenticity.
+
+control:
+  missing-auth:
+    title: Channel without authentication
+    cwe: [CWE-306]
+    ask: Can the attacker connect and issue requests at all?
+  weak-acl:
+    title: Weak ACL / permissions
+    cwe: [CWE-732, CWE-284]
+    ask: Object permissions (pipes, sockets, devices, services, registry) broader than intended.
+  exposed-dispatch:
+    title: Exposed dispatch
+    cwe: [CWE-749]
+    ask: Handler registries or message types reachable beyond their intended callers.
+
+dos:
+  crash:
+    title: Crash of a privileged component
+    cwe: [CWE-20]
+    ask: Input that terminates a privileged process or the host.
+  resource-exhaustion:
+    title: Resource exhaustion
+    cwe: [CWE-400]
+    ask: Memory, disk, handles, CPU or queue slots the attacker can exhaust.
+  state-poisoning:
+    title: Persistent state poisoning
+    cwe: [CWE-345]
+    ask: Can the attacker leave state that breaks the component until cleared?

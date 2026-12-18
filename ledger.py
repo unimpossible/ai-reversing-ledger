@@ -5,6 +5,10 @@
     python ledger.py new claim --platform linux --title "x → y" --surface S-L001   # next id, standard name
     python ledger.py build --root <engagement-dir>/ledger       # validate, write build/grid.html + REVIEW.md
     python ledger.py build --root ... --ranges ranges.csv       # also build/ezcov/*.ezcov for Cartographer
+    python ledger.py new vector --platform linux --surface S-L002 --primitive file-write \
+        --vector link-following --title "symlink at spool/<pid>.tmp"
+    python ledger.py migrate old-ledger new-ledger --map map.yaml  # v0.2 claims -> v0.3 vectors
+    python ledger.py add decisions.yaml --root <ledger>            # many records at once (backfills)
 
 `build` is the default, and --root defaults to ./ledger (or . if that has a ledger.yaml).
 Paths to the analysis notes and scripts folders come from `paths:` in ledger.yaml, or
@@ -22,21 +26,25 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import attack_tree  # noqa: E402
+
 try:
     import yaml
 except ImportError:  # pragma: no cover
     sys.exit("ledger.py needs PyYAML: pip install pyyaml")
 
-FOLDERS = {"sweep": "sweeps", "surface": "surfaces", "claim": "claims", "assumption": "assumptions"}
+FOLDERS = {"sweep": "sweeps", "surface": "surfaces", "claim": "claims", "assumption": "assumptions",
+           "vector": "vectors"}
 VERDICTS = ["reachable", "conditional", "contested", "open", "unreachable"]
 PRIMITIVES = ["file-write", "file-read", "perm-change", "code-exec", "mem-safety", "integrity", "control", "dos"]
 DEFAULT_TIERS = ["unpriv", "container-user", "service-user", "admin", "cluster"]
 STATUSES = ["draft", "proposed", "verified", "reopened", "superseded"]
 
 # ---- naming (docs/naming.md)
-KIND_PREFIX = {"claim": "C", "surface": "S", "assumption": "A", "sweep": "SW"}
+KIND_PREFIX = {"claim": "C", "surface": "S", "assumption": "A", "sweep": "SW", "vector": "V"}
 PLATFORM_LETTER = {"linux": "L", "windows": "W", "macos": "M", "android": "A", "ios": "I", "any": "X"}
-ID_RE = re.compile(r"^(C|S|A|SW)-([LWMAIX])(\d{3})$")
+ID_RE = re.compile(r"^(C|S|A|SW|V)-([LWMAIX])(\d{3})$")
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 FUNC_RE = re.compile(r"^[^\s:]+:(FUN_[0-9a-fA-F]+|0x[0-9a-fA-F]+|[A-Za-z_][\w:~<>]*)$")
 PROGRAM_RE = re.compile(r"^.+-[0-9a-f]{6}$")
@@ -79,6 +87,7 @@ REQUIRED = {
     "surface": ["id", "title", "platform", "class"],
     "assumption": ["id", "title", "kind"],
     "sweep": ["id", "title", "platform"],
+    "vector": ["id", "title", "platform", "surface", "primitive", "vector", "attacker"],
 }
 
 
@@ -432,13 +441,24 @@ def cmd_build(a) -> int:
     records, errors = load(root)
     verrs, warnings = validate(records, cfg)
     errors += verrs
+    catalog = attack_tree.load_catalog(HERE, cfg)
+    terrs, twarns = attack_tree.validate(records, cfg, catalog)
+    errors += terrs
+    warnings += twarns
     an = analyse(records, staging, docs)
+    data = attack_tree.export(records, cfg, catalog, errors, warnings)
+    (out / "ledger.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
 
-    (out / "REVIEW.md").write_text(review_md(records, errors, warnings, an), encoding="utf-8")
+    review = review_md(records, errors, warnings, an)
+    review += "\n" + "\n".join(attack_tree.review_section(data))
+    (out / "REVIEW.md").write_text(review, encoding="utf-8")
+    (out / "TODO.md").write_text(attack_tree.todo_md(data), encoding="utf-8")
     (out / "grid.html").write_text(grid_html(records, an, HERE / "grid_template.html"), encoding="utf-8")
-    msg = [f"{sum(r['type'] == 'claim' for r in records.values())} claims, "
+    msg = [f"{sum(r['type'] == 'vector' for r in records.values())} vectors, "
+           f"{sum(r['type'] == 'claim' for r in records.values())} claims, "
            f"{sum(r['type'] == 'surface' for r in records.values())} surfaces; "
-           f"{len(errors)} errors, {len(warnings)} warnings", f"wrote {out / 'grid.html'}", f"wrote {out / 'REVIEW.md'}"]
+           f"{len(errors)} errors, {len(warnings)} warnings", f"wrote {out / 'grid.html'}", f"wrote {out / 'REVIEW.md'}",
+           f"wrote {out / 'ledger.json'} (open it with viz/: npm start -- {out / 'ledger.json'})"]
     if docs is None or staging is None:
         msg.append("note: set paths.docs / paths.staging in ledger.yaml for the uncited-scripts report")
     if a.ranges:
@@ -502,7 +522,18 @@ NEW_FIELDS = {
                         "author": a.author, "verified_by": None, "status": "draft"},
     "surface": lambda a: {"platform": a.platform, "class": "", "sweep_class": "", "consumer": "",
                           "consumer_priv": "", "access": "", "discovered_by": ""},
-    "assumption": lambda a: {"kind": "host-config", "platform": a.platform, "observed": "", "breaks_if": ""},
+    "assumption": lambda a: {"kind": "host-config", "platform": a.platform, "scope": "host", "program": None,
+                             "applies_when": "", "evidence_level": "asserted", "controlled_by": "os-default",
+                             "currently": True, "observed": "", "breaks_if": ""},
+    "vector": lambda a: {"platform": a.platform, "surface": a.surface or "S-?000",
+                         "primitive": a.primitive or "file-write", "vector": a.vector or "write-sinks",
+                         "attacker": a.attacker or "unpriv",
+                         "enumeration": {"complete": False, "method": "", "gaps": []},
+                         "candidates": [{"id": "c1", "title": "", "where": None, "checks": {
+                             "reach": {"result": "untested"}, "control": {"result": "untested"},
+                             "effect": {"result": "untested"}}}],
+                         "evidence": {"docs": [], "scripts": [], "functions": [], "outputs": []},
+                         "author": a.author, "verified_by": None, "status": "draft"},
     "sweep": lambda a: {"platform": a.platform, "script": "", "date": "", "build": "", "classes_covered": [],
                         "classes_missing": [], "truncated": False, "output_saved": False},
 }
@@ -534,7 +565,7 @@ def cmd_new(a) -> int:
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] not in ("build", "init", "new", "-h", "--help"):
+    if not argv or argv[0] not in ("build", "init", "new", "migrate", "add", "-h", "--help"):
         argv.insert(0, "build")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -560,12 +591,35 @@ def main(argv=None):
     n.add_argument("--platform", required=True, help=f"one of {list(PLATFORM_LETTER)}")
     n.add_argument("--root", type=Path, default=None, help="ledger folder (default ./ledger)")
     n.add_argument("--slug", help="short name for the file (default: from the title)")
-    n.add_argument("--surface", help="claims: surface id")
-    n.add_argument("--primitive", choices=PRIMITIVES, help="claims: primitive")
-    n.add_argument("--attacker", help="claims: attacker tier")
+    n.add_argument("--surface", help="claims/vectors: surface id")
+    n.add_argument("--primitive", choices=PRIMITIVES, help="claims/vectors: primitive")
+    n.add_argument("--attacker", help="claims/vectors: attacker tier")
+    n.add_argument("--vector", help="vectors: catalog key, e.g. link-following (see catalog.yaml)")
     n.add_argument("--author", default=os.environ.get("LEDGER_AUTHOR", ""), help="claims: author (or $LEDGER_AUTHOR)")
 
+    mg = sub.add_parser("migrate", help="convert a v0.2 ledger (claims/) into v0.3 vectors in a new folder")
+    mg.add_argument("source", type=Path, help="v0.2 ledger folder")
+    mg.add_argument("dest", type=Path, help="new ledger folder (must not exist)")
+    mg.add_argument("--map", type=Path, help="YAML with per-claim and per-assumption decisions (docs/migrate.md)")
+
+    ad = sub.add_parser("add", help="create many records from a YAML decisions file (backfills)")
+    ad.add_argument("decisions", type=Path)
+    ad.add_argument("--root", type=Path, default=None, help="ledger folder (default ./ledger)")
+    ad.add_argument("--author", default=os.environ.get("LEDGER_AUTHOR", ""), help="author for new vectors")
+    ad.add_argument("--dry-run", action="store_true", help="check and list, write nothing")
+
     a = ap.parse_args(argv)
+    if a.cmd == "add":
+        import add_records
+        root = (a.root or default_root()).resolve()
+        cfg = yaml.safe_load((root / "ledger.yaml").read_text(encoding="utf-8")) if (root / "ledger.yaml").exists() else {}
+        records, errs = load(root)
+        if errs:
+            sys.exit("fix these first:\n" + "\n".join(errs))
+        return add_records.run(root, a.decisions, attack_tree.load_catalog(HERE, cfg), records, a.author, a.dry_run)
+    if a.cmd == "migrate":
+        import migrate
+        return migrate.run(a.source, a.dest, a.map)
     if a.cmd == "init":
         return cmd_init(a)
     if a.cmd == "new":
