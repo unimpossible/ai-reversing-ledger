@@ -1,0 +1,7 @@
+# generated views
+build/
+__pycache__/
+*.pyc
+# Engagement data (claims, evidence, grid.html) does not belong in this repo.
+# Keep each engagement's ledger/ in that engagement's own folder.
+engagements/

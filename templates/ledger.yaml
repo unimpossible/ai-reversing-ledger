@@ -1,0 +1,12 @@
+# Ledger configuration for {{NAME}}, read by ledger.py
+engagement: {{NAME}}
+# Attacker tiers, lowest privilege first. Claims use these names in `attacker` / `reachable_from`.
+tiers: [{{TIERS}}]
+# Builds under test now. Verified claims made on a different build are flagged for re-check.
+current_builds:
+  linux: null
+  windows: null
+# Folders relative to this ledger/ folder. Used for the "scripts nobody cites" report.
+paths:
+  docs: {{DOCS}}
+  staging: {{STAGING}}
