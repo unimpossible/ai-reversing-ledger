@@ -1,8 +1,7 @@
 ---
-id: A-L002
-type: assumption
+id: F-L002
+type: fact
 title: acmed checks SO_PEERCRED uid 0 before admin commands
-kind: code-guard
 platform: linux
 scope: call-site
 program: acmed

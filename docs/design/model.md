@@ -1,15 +1,16 @@
-# Breaking claims down (v0.3)
+# Why the ledger is an attack tree
 
-**Status:** implemented in v0.3.0 (December 2026). The field reference is
-[../schema-v0.3.md](../schema-v0.3.md); this file keeps the reasoning. The sketches under
-"Records" predate the implementation. Where they differ, the schema doc wins.
+**Status:** design reasoning, December 2026. The field reference is [../schema.md](../schema.md)
+and [../../schema.yaml](../../schema.yaml); where this file differs from them (the sketches under
+"Records" predate the implementation), they win.
 
-Replaces the single "claim + verdict" with a small attack tree per goal, where people and agents
-record **leaf results** and the tool **computes** everything above them.
+Each goal is a small attack tree: people and agents record **leaf results** and the tool
+**computes** everything above them.
 
 ## Why
 
-In v0.2 a claim (surface × primitive × tier) carries one verdict chosen by whoever wrote it. That
+The first version of the ledger gave each surface × primitive × tier one verdict, chosen by
+whoever wrote it. That
 choice is where engagements went wrong before the ledger existed, and where four test agents
 disagreed with each other (see [2026-12-conversion-test.md](2026-12-conversion-test.md)). One word
 has to summarize many separate questions: which file operations exist, whether any is reachable,
@@ -103,17 +104,6 @@ So a goal is `closed` only when every vector was enumerated and every candidate 
 without relying on an assumption. That is the "fully proven and closed" property, and it is now
 computed rather than asserted. Partial progress shows as counts: `open · 3/5 vectors closed, 2 of
 37 write-sink candidates untested`.
-
-### Old verdicts, mapped
-
-| v0.2 verdict | v0.3 |
-|---|---|
-| reachable | goal `found` (some candidate `works`) |
-| unreachable | goal `closed` |
-| conditional | goal `closed-if` |
-| open | goal `open`, now with the reason (which vector, which candidates) |
-| contested | `disputed`, attached to the specific check |
-| `reachable_from: <tier>` | the same goal at a higher tier is `found`. Goals per tier, or a tier list on the reach check |
 
 ## Vector catalog: file-write (draft)
 
@@ -209,8 +199,7 @@ A-L001`, and so does the goal if the other seven vectors close cleanly.
 The "missing column" is the vector. The drill-down map becomes:
 **service → surface → goal → vector → candidate**. Each level shows computed status plus counts,
 and opens on click. Outcome tiers (root, SYSTEM, tenant) are labels on goals, so many-to-one
-convergence happens only at the very end, if it's shown at all. See the sketch in the chat that
-introduced this file; it will move into `docs/visualization.md` once agreed.
+convergence happens only at the very end, if it's shown at all. Built as [viz/](../../viz/README.md).
 
 ## Conditions: guards, requirements, preconditions (added in implementation)
 

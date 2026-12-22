@@ -1,8 +1,13 @@
-# Visualization outline
+# Visualization outline (December 2026, superseded)
+
+**Superseded by [viz/](../../viz/README.md).** Written before the attack-tree model, when records
+were claims with one verdict each and the only view was a static grid; kept for the ideas not
+built yet (reach map, host profiles, code-path drill-down, history). Read "claim" as vector,
+"verdict" as computed status and "assumption" as fact.
 
 What the ledger's views should show, how they fit together, what each needs from the schema,
 and an order to build them in. Today `ledger.py build` renders one view: the surface × primitive
-grid. This outline was written after the [conversion test](design/2026-12-conversion-test.md),
+grid. This outline was written after the [conversion test](2026-12-conversion-test.md),
 which shaped several choices below.
 
 ## Principles

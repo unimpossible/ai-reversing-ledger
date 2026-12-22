@@ -1,0 +1,320 @@
+# Ledger record schema: THE definition of every record type, field and allowed value.
+#
+# Everything else reads this file: ledger.py validates records against it, docs/schema.md's field
+# reference is generated from it (`python ledger.py schema --write-docs`), the viewer takes its
+# dropdowns from it, and `python ledger.py schema [type]` prints it for agents. To add a field or a
+# value, change it here; never in code or prose.
+#
+# JSON Schema draft-07, written as YAML. Two things depend on the engagement and are filled in at
+# build time (build/schema.json): the tier names from ledger.yaml, and the vector keys allowed for
+# each primitive from catalog.yaml (+ catalog_add).
+#
+# Ledger format v0.3.
+$schema: http://json-schema.org/draft-07/schema#
+$id: ai-reversing-ledger/schema
+title: ai-reversing-ledger record
+format_version: "0.3"
+
+# The record types, by `type:` value, in the order the docs list them.
+records: [vector, fact, surface, sweep]
+
+definitions:
+  # ------------------------------------------------------------ values
+  platform:
+    description: Where the target runs. `any` for both or neither.
+    enum: [linux, windows, macos, android, ios, any]
+  primitive:
+    description: What the attacker gets. A goal is surface × primitive × attacker tier.
+    enum: [file-write, file-read, perm-change, code-exec, mem-safety, integrity, control, dos]
+  tier:
+    description: >-
+      Attacker tier, from `tiers:` in ledger.yaml (lowest privilege first). Default
+      unpriv, container-user, service-user, admin, cluster.
+    type: string
+    pattern: '^[a-z][a-z0-9-]*$'
+  record_status:
+    description: Review state of a record (who has looked at it), separate from what it shows.
+    enum: [draft, proposed, verified, reopened, superseded]
+  check_result:
+    description: What a check found. The candidate's status is computed from its three checks.
+    enum: [holds, fails, untested, disputed]
+    enumDescriptions:
+      holds: this step works for the attacker
+      fails: this step doesn't work (say why; cite a guard if a fact is the reason)
+      untested: nobody has shown either way
+      disputed: two records or people disagree; cite both
+  evidence_level:
+    description: How the result or fact is known, strongest first. `asserted` never decides a check.
+    enum: [observed, code, documented, inferred, asserted]
+    enumDescriptions:
+      observed: seen on the target, output saved
+      code: read in this binary (decompiled, disassembled)
+      documented: vendor docs, man pages or shipped defaults
+      inferred: from another build or platform, or an indirect signal
+      asserted: judgement with no evidence; counts as untested
+  scope:
+    description: How far a fact reaches. Program and call-site facts can't protect another program.
+    enum: [host, program, call-site, build]
+    enumDescriptions:
+      host: a setting of the whole machine (sysctl, OS default); say per candidate whether it applies
+      program: true of one binary
+      call-site: true of one place in one binary (give function)
+      build: true of some builds only (use `currently`)
+  controlled_by:
+    description: Who can change the fact. Anything not `vendor` or `build` may differ on a customer's machine.
+    enum: [vendor, build, os-default, product-config, customer-config]
+  applies:
+    description: Whether a cited guard covers this candidate.
+    enum: ["yes", "no", unknown]
+  currently:
+    description: Is the fact true on the current build / host? `false` marks a stale finding or a removed guard.
+    enum: [true, false, unknown]
+  surface_class:
+    description: Kind of thing the attacker touches.
+    enum: [socket, port, pipe, shm, writable-dir, writable-file, exec-binary, parsed-input, crash-handler,
+           kernel-device, mount, registry, service, ipc-other]
+  sweep_class:
+    description: The enumeration that finds surfaces of this kind (commands in docs/sweep-classes.md).
+    enum: [file-caps, setuid-setgid, process-caps, world-writable-in-tree, paths-outside-tree,
+           files-read-by-privileged-procs, tmp-files, unix-sockets-in-tree, unix-listeners-by-name,
+           abstract-unix-sockets, tcp-udp-listeners-by-name, sysv-ipc, posix-shm, mqueue, watchdog-pipes,
+           dbus, netlink, core-pattern, ld-so-preload, init-systemd-cron, ebpf-progs, container-injection-mounts,
+           exec-classification-inputs, config-dir-perms, sdk-endpoint, fs-acl-programdata, fs-acl-programfiles,
+           service-config, named-pipes-by-name, tcp-udp-listeners, alpc-ports, named-sections-object-manager,
+           device-objects, registry-acl, scheduled-tasks, com-servers, dll-search-order, wer-crash-handlers]
+
+  # ------------------------------------------------------------ references and small types
+  date:
+    description: ISO date, YYYY-MM-DD.
+    type: string
+    pattern: '^\d{4}-\d{2}-\d{2}'
+  name:
+    description: Who did it (agent or person).
+    type: string
+    minLength: 1
+  fact_id:
+    type: string
+    pattern: '^F-[LWMAIX]\d{3}$'
+  surface_id:
+    type: string
+    pattern: '^S-[LWMAIX]\d{3}$'
+  sweep_id:
+    type: string
+    pattern: '^SW-[LWMAIX]\d{3}$'
+  function_ref:
+    description: "<program>:<FUN_addr | 0xaddr | Symbol>, program named as in pyghidra-mcp (<file>-<6 hex of sha1>)."
+    type: string
+    pattern: '^[^\s:]+:(FUN_[0-9a-fA-F]+|0x[0-9a-fA-F]+|[A-Za-z_][\w:~<>]*)$'
+  doc_ref:
+    description: "A file relative to the engagement folder, optionally `#Heading` (copied exactly) or `: 'exact phrase'`."
+    type: string
+    pattern: '^[^#\s][^#]*?\.[A-Za-z0-9]+(#.+|: .+)?$'
+  needs_ref:
+    description: "An attacker precondition: tier:<tier>, a goal <S-id>:<primitive>@<tier>, or a candidate <V-id>#c<N>. Never free text."
+    type: string
+    pattern: '^(tier:[a-z][a-z0-9-]*|S-[LWMAIX]\d{3}:[a-z-]+@[a-z][a-z0-9-]*|V-[LWMAIX]\d{3}#c\d+)$'
+  text:
+    type: string
+
+  followup:
+    description: Work left for the next person. `build/TODO.md` collects them.
+    type: object
+    required: [text]
+    additionalProperties: false
+    properties:
+      text: {type: string, minLength: 1, description: what needs doing (markdown)}
+      next: {type: boolean, description: put it at the top of the to-do list}
+      done: {type: boolean}
+      by: {$ref: '#/definitions/name'}
+      added: {$ref: '#/definitions/date'}
+      done_on: {$ref: '#/definitions/date'}
+  followups:
+    type: array
+    items: {$ref: '#/definitions/followup'}
+
+  evidence:
+    description: What backs the record. Files are relative to the engagement folder.
+    type: object
+    additionalProperties: false
+    properties:
+      docs: {type: array, items: {$ref: '#/definitions/doc_ref'}}
+      scripts: {type: array, items: {$ref: '#/definitions/doc_ref'}}
+      outputs: {type: array, items: {$ref: '#/definitions/doc_ref'}}
+      functions: {type: array, items: {$ref: '#/definitions/function_ref'}}
+      sweep: {$ref: '#/definitions/sweep_id'}
+
+  guard:
+    description: A fact that makes a check fail ("blocked if"). Guards on one check are alternatives.
+    type: object
+    required: [fact, applies]
+    additionalProperties: false
+    properties:
+      fact: {$ref: '#/definitions/fact_id'}
+      applies: {$ref: '#/definitions/applies'}
+      why: {type: string, description: "why it does or doesn't cover this case (required when applies is no)"}
+    if: {properties: {applies: {const: "no"}}}
+    then: {required: [why]}
+
+  check:
+    description: "One of reach / control / effect. All three must hold for a candidate to work."
+    type: object
+    required: [result]
+    additionalProperties: false
+    properties:
+      result: {$ref: '#/definitions/check_result'}
+      evidence_level: {$ref: '#/definitions/evidence_level'}
+      note: {type: string, description: what was done and seen (markdown)}
+      guards: {type: array, items: {$ref: '#/definitions/guard'}}
+      requires:
+        description: Facts this check needs to hold ("works if").
+        type: array
+        items: {$ref: '#/definitions/fact_id'}
+      needs:
+        description: What the attacker must already have.
+        type: array
+        items: {$ref: '#/definitions/needs_ref'}
+      unconditional: {type: boolean, description: "fails on its own account even though guards are also cited"}
+      by: {$ref: '#/definitions/name', description: set when a person reviewed or changed this check}
+      date: {$ref: '#/definitions/date'}
+
+  candidate:
+    description: One concrete case found by enumerating the vector.
+    type: object
+    required: [id, checks]
+    additionalProperties: false
+    properties:
+      id: {type: string, pattern: '^c\d+$'}
+      title: {type: string}
+      where: {anyOf: [{$ref: '#/definitions/function_ref'}, {type: 'null'}]}
+      checks:
+        type: object
+        additionalProperties: false
+        properties:
+          reach: {$ref: '#/definitions/check'}
+          control: {$ref: '#/definitions/check'}
+          effect: {$ref: '#/definitions/check'}
+      followups: {$ref: '#/definitions/followups'}
+
+  enumeration:
+    description: How the candidates were found. Blocked candidates close a vector only when complete is true.
+    type: object
+    additionalProperties: false
+    properties:
+      complete: {type: boolean, description: "true only if the method covers every case"}
+      method: {type: string, description: "e.g. xrefs to open/fopen/ofstream from the handler; full strace of the operation"}
+      gaps: {type: array, items: {type: string}}
+      sinks: {type: array, items: {$ref: '#/definitions/function_ref'}}
+      docs: {type: array, items: {$ref: '#/definitions/doc_ref'}}
+      note: {type: string}
+      by: {$ref: '#/definitions/name'}
+      date: {$ref: '#/definitions/date'}
+
+  # ------------------------------------------------------------ records
+  vector:
+    title: Vector
+    description: >-
+      One catalog entry worked for one goal (surface × primitive × attacker). Holds the enumeration
+      and its candidates. File: vectors/V-<P>NNN-<slug>.md
+    type: object
+    required: [id, type, title, platform, surface, primitive, vector, attacker]
+    additionalProperties: false
+    properties:
+      id: {type: string, pattern: '^V-[LWMAIX]\d{3}$'}
+      type: {const: vector}
+      title: {type: string, minLength: 1}
+      platform: {$ref: '#/definitions/platform'}
+      surface: {$ref: '#/definitions/surface_id'}
+      primitive: {$ref: '#/definitions/primitive'}
+      vector: {type: string, description: a key from catalog.yaml for this primitive}
+      attacker: {$ref: '#/definitions/tier'}
+      program: {type: string, description: "the binary this vector is about; defaults to the surface's program"}
+      applicable: {type: boolean, description: "false = this catalog vector can't apply here (give reason)"}
+      reason: {type: string}
+      enumeration: {$ref: '#/definitions/enumeration'}
+      candidates: {type: array, items: {$ref: '#/definitions/candidate'}}
+      evidence: {$ref: '#/definitions/evidence'}
+      followups: {$ref: '#/definitions/followups'}
+      author: {$ref: '#/definitions/name'}
+      verified_by: {anyOf: [{$ref: '#/definitions/name'}, {type: 'null'}]}
+      status: {$ref: '#/definitions/record_status'}
+      added: {$ref: '#/definitions/date'}
+      build:
+        type: object
+        description: the build the work was done on; a verified vector on another build than ledger.yaml current_builds is flagged
+        additionalProperties: false
+        properties:
+          agent: {type: string, description: product version or build id}
+          binaries: {type: array, items: {type: string}, description: program names (<file>-<6 hex of sha1>)}
+    if: {properties: {applicable: {const: false}}, required: [applicable]}
+    then: {required: [reason]}
+    else: {required: [candidates], properties: {candidates: {minItems: 1}}}
+
+  fact:
+    title: Fact
+    description: >-
+      Something true or false about the target that checks rest on (never about the attacker).
+      File: facts/F-<P>NNN-<slug>.md
+    type: object
+    required: [id, type, title, platform]
+    additionalProperties: false
+    properties:
+      id: {$ref: '#/definitions/fact_id'}
+      type: {const: fact}
+      title: {type: string, minLength: 1}
+      platform: {$ref: '#/definitions/platform'}
+      scope: {$ref: '#/definitions/scope'}
+      program: {type: string}
+      function: {type: string}
+      applies_when: {type: string, description: "the cases it covers; candidates citing it must say yes or no"}
+      evidence_level: {$ref: '#/definitions/evidence_level'}
+      controlled_by: {$ref: '#/definitions/controlled_by'}
+      currently: {$ref: '#/definitions/currently'}
+      observed: {type: string, description: where and when it was seen}
+      breaks_if: {type: string, description: what would make it false}
+      note: {type: string}
+      followups: {$ref: '#/definitions/followups'}
+    allOf:
+      - if: {properties: {scope: {enum: [program, call-site]}}, required: [scope]}
+        then: {required: [program]}
+
+  surface:
+    title: Surface
+    description: "Something an attacker can touch. File: surfaces/S-<P>NNN-<slug>.md"
+    type: object
+    required: [id, type, title, platform, class, sweep_class]
+    additionalProperties: false
+    properties:
+      id: {$ref: '#/definitions/surface_id'}
+      type: {const: surface}
+      title: {type: string, minLength: 1}
+      platform: {$ref: '#/definitions/platform'}
+      class: {$ref: '#/definitions/surface_class'}
+      sweep_class: {$ref: '#/definitions/sweep_class'}
+      program: {type: string, description: the program that owns or consumes it (the map's top level)}
+      consumer: {type: string}
+      consumer_priv: {type: string}
+      access: {type: string, description: "who can reach it, e.g. srwxrwxrwx dtuser:dtuser"}
+      discovered_by: {anyOf: [{$ref: '#/definitions/sweep_id'}, {type: string}]}
+      note: {type: string}
+      followups: {$ref: '#/definitions/followups'}
+
+  sweep:
+    title: Sweep
+    description: "One enumeration run and what it covered. File: sweeps/SW-<P>NNN-<slug>.md"
+    type: object
+    required: [id, type, title, platform]
+    additionalProperties: false
+    properties:
+      id: {$ref: '#/definitions/sweep_id'}
+      type: {const: sweep}
+      title: {type: string, minLength: 1}
+      platform: {$ref: '#/definitions/platform'}
+      date: {$ref: '#/definitions/date'}
+      build: {}
+      script: {type: string}
+      classes_covered: {type: array, items: {$ref: '#/definitions/sweep_class'}}
+      classes_missing: {type: array, items: {$ref: '#/definitions/sweep_class'}}
+      truncated: {type: boolean}
+      output_saved: {type: [boolean, string]}
+      note: {type: string}
+      followups: {$ref: '#/definitions/followups'}

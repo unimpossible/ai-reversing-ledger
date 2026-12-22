@@ -13,7 +13,7 @@ Rules that apply to every class:
   triggering its features.
 - **Test access as the attacker tier**, e.g. `sudo -u <attacker> test -w <path>` or accesschk for
   the Users/Everyone/INTERACTIVE groups. Don't infer access from mode bits alone.
-- **Record host settings as assumptions as you go** (list at the bottom).
+- **Record host settings as facts as you go** (list at the bottom).
 
 ## Linux
 
@@ -57,11 +57,14 @@ Rules that apply to every class:
 | `device-objects` | NtObjectManager `Get-AccessibleDevice`, or read the driver's device SDDL |
 | `registry-acl` | `accesschk -kwsu Users HKLM\SOFTWARE\<vendor>` |
 | `scheduled-tasks` | `schtasks /query /v /fo csv`, ACLs on `C:\Windows\System32\Tasks\*` |
+| `com-servers` | out-of-process COM servers the agent registers: `HKLM\SOFTWARE\Classes\CLSID\*\LocalServer32` and AppIDs pointing at agent binaries; launch/access permissions with OleViewDotNet or `Get-ComClass` (NtObjectManager) |
+| `dll-search-order` | Procmon on each privileged agent process, filter `NAME NOT FOUND` for `.dll`; check every searched directory (and each `PATH` entry) with `accesschk -dwq Users <dir>` |
+| `wer-crash-handlers` | `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules` and `\LocalDumps`, plus any vendor crash handler (its triggering conditions and the dirs it writes to) |
 | `com-servers` | CLSIDs with `LocalServer32` pointing at vendor binaries; OleViewDotNet for launch/access permissions |
 | `dll-search-order` | Procmon: `Result is NAME NOT FOUND` and `Path ends with .dll` for SYSTEM vendor processes; writability of every directory searched |
 | `wer-crash-handlers` | `AeDebug`, WER `LocalDumps`, IFEO keys; the vendor's own crash handler and what triggers it |
 
-## Host settings to record as assumptions
+## Host settings to record as facts
 
 Linux: `fs.protected_symlinks`, `fs.protected_regular`, `fs.protected_hardlinks`,
 `fs.protected_fifos`, `kernel.yama.ptrace_scope`, `kernel.apparmor_restrict_unprivileged_userns`,

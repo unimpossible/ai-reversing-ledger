@@ -18,7 +18,7 @@ candidates:
       effect:
         result: holds
         evidence_level: observed
-        guards: [{fact: A-L001, applies: "no", why: "cache/ is 0775 root:acme, not sticky world-writable, so the kernel follows the link"}]
+        guards: [{fact: F-L001, applies: "no", why: "cache/ is 0775 root:acme, not sticky world-writable, so the kernel follows the link"}]
 author: agent-b
 status: draft
 ---

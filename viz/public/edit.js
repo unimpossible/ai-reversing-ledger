@@ -136,9 +136,11 @@ function followupDialog(ds) {
 }
 
 // ---------------------------------------------------------------- checks ("not feasible")
-const LEVELS = [['observed', 'observed: seen on the target, output saved'], ['code', 'code: read in this binary'],
-  ['documented', 'documented: vendor docs or defaults'], ['inferred', 'inferred: other build/platform or indirect'],
-  ['asserted', 'asserted: judgement, no evidence yet']];
+// Allowed values come from schema.yaml (via ledger.json `enums`), never from this file.
+const enumOptions = name => {
+  const e = (D.enums || {})[name] || { values: [], notes: {} };
+  return e.values.map(v => [String(v), e.notes[v] ? `${v}: ${e.notes[v]}` : String(v)]);
+};
 
 function checkDialog(ds, infeasible) {
   const c = holderOf(`${ds.id}#${ds.cand}`);
@@ -149,8 +151,8 @@ function checkDialog(ds, infeasible) {
     title: infeasible ? `Not feasible: ${c.title}` : `Edit a check: ${c.title}`,
     html: `<p class="hint">Which of the three steps can't happen, and how do you know? The build recomputes the status from this.</p>
       <label class="f">Check</label><select id="ck">${options([['reach', 'reach: the attacker gets the input to this code'], ['control', 'control: the attacker controls what matters'], ['effect', 'effect: the operation does something useful']], first)}</select>
-      <label class="f">Result</label><select id="cres">${options([['fails', 'fails: not feasible'], ['holds', 'holds'], ['untested', 'untested'], ['disputed', 'disputed']], infeasible ? 'fails' : c.checks[first].result)}</select>
-      <label class="f">Evidence</label><select id="clev" required>${options([['', '— choose: how do you know? —'], ...LEVELS], infeasible ? '' : (c.checks[first].evidence_level || ''))}</select>
+      <label class="f">Result</label><select id="cres">${options(enumOptions('check_result'), infeasible ? 'fails' : c.checks[first].result)}</select>
+      <label class="f">Evidence</label><select id="clev" required>${options([['', '— choose: how do you know? —'], ...enumOptions('evidence_level')], infeasible ? '' : (c.checks[first].evidence_level || ''))}</select>
       <label class="f">Because of a fact about the target? (optional)</label>
       <select id="cfact">${options([['', 'no: the code or setup itself'], ...facts.map(([id, f]) => [id, `${id} ${trunc(f.title, 60)}`])], '')}</select>
       <input type="text" id="cwhy" placeholder="why the fact applies to this case" hidden>
@@ -247,9 +249,9 @@ function factDialog(id) {
   const f = D.facts[id];
   dialog({
     title: `Edit fact: ${id} ${f.title}`,
-    html: `<label class="f">Evidence</label><select id="fe">${options(LEVELS, f.evidence_level)}</select>
-      <label class="f">Who controls it</label><select id="fc">${options(['vendor', 'build', 'os-default', 'product-config', 'customer-config'].map(x => [x, x]), f.controlled_by)}</select>
-      <label class="f">True on the current build / host?</label><select id="fn">${options([['true', 'true'], ['false', 'false'], ['unknown', 'unknown']], String(f.currently ?? 'unknown'))}</select>
+    html: `<label class="f">Evidence</label><select id="fe">${options(enumOptions('evidence_level'), f.evidence_level)}</select>
+      <label class="f">Who controls it</label><select id="fc">${options(enumOptions('controlled_by'), f.controlled_by)}</select>
+      <label class="f">True on the current build / host?</label><select id="fn">${options(enumOptions('currently'), String(f.currently ?? 'unknown'))}</select>
       <label class="f">Only protects when (applies_when)</label><input type="text" id="fa" value="${esc(f.applies_when || '')}">`,
     onSave: b => {
       const cur = val(b, '#fn');
@@ -307,7 +309,7 @@ function drawTodo() {
   const items = D.todo || [];
   const group = (name, xs) => xs.length ? `<div class="todo-group"><h3>${name}</h3>` + xs.map(t => {
     const nodeId = t.kind === 'candidate' ? 'C:' + t.target : t.kind === 'vector' ? null : t.kind === 'surface' ? 'S:' + t.target : null;
-    const link = t.kind === 'assumption' ? `<a class="jump" data-fact="${esc(t.target)}">${esc(t.target)}</a>`
+    const link = t.kind === 'fact' ? `<a class="jump" data-fact="${esc(t.target)}">${esc(t.target)}</a>`
       : nodeId ? `<a class="jump" data-jump="${esc(nodeId)}">${esc(t.target)}</a>`
         : `<a class="jump" data-vecjump="${esc(t.target)}">${esc(t.target)}</a>`;
     const { id, cand } = splitTarget(t.target);
@@ -390,7 +392,7 @@ function jumpInDoc(find, vecId) {
     const v = D.vectors[vecId];
     const fns = [...(v.evidence?.functions || []), ...v.candidates.map(c => c.where).filter(Boolean)]
       .map(f => String(f).split(':').pop()).filter(Boolean);
-    const terms = [...new Set([...fns.flatMap(f => [f, f.replace(/^FUN_0*/, '0x')]), v.id, ...(v.from_claims || [])])];
+    const terms = [...new Set([...fns.flatMap(f => [f, f.replace(/^FUN_0*/, '0x')]), v.id])];
     markText(art, terms);
     note = docMarks.length ? `mentions of ${terms.slice(0, 3).join(', ')}${terms.length > 3 ? '…' : ''}` : 'no mention of the cited functions or record ids';
   }

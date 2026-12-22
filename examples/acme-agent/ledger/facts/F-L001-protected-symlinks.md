@@ -1,8 +1,7 @@
 ---
-id: A-L001
-type: assumption
+id: F-L001
+type: fact
 title: fs.protected_symlinks = 1
-kind: host-config
 platform: linux
 scope: host
 applies_when: the link sits in a sticky world-writable directory, and the follower's fsuid and the directory owner both differ from the link owner

@@ -19,8 +19,8 @@ candidates:
         result: fails
         evidence_level: observed
         note: O_CREAT|O_WRONLY, no O_NOFOLLOW; kernel refused the follow on the test VM
-        guards: [{fact: A-L001, applies: "yes", why: "spool/ is 1777 root-owned and the link is attacker-owned"}]
+        guards: [{fact: F-L001, applies: "yes", why: "spool/ is 1777 root-owned and the link is attacker-owned"}]
 author: agent-a
 status: draft
 ---
-A real code defect that only host config blocks. Toggle A-L001 off in the viewer to see it reopen.
+A real code defect that only host config blocks. Toggle F-L001 off in the viewer to see it reopen.

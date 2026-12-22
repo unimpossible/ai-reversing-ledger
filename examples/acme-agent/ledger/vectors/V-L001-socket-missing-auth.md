@@ -24,7 +24,7 @@ candidates:
       control:
         result: fails
         evidence_level: code
-        guards: [{fact: A-L002, applies: "yes", why: "both admin opcodes go through FUN_00401c80"}]
+        guards: [{fact: F-L002, applies: "yes", why: "both admin opcodes go through FUN_00401c80"}]
 evidence: {scripts: [staging/sock_probe.sh], functions: ["acmed-1a2b3c:FUN_00401a30"]}
 author: agent-a
 verified_by: agent-b

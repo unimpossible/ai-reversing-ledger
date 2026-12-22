@@ -1,8 +1,8 @@
 # Ledger configuration for acme-agent, read by ledger.py
 engagement: acme-agent
-# Attacker tiers, lowest privilege first. Claims use these names in `attacker` / `reachable_from`.
+# Attacker tiers, lowest privilege first. Vectors use these names in `attacker` and `needs: tier:<name>`.
 tiers: [unpriv, svc-user, admin]
-# Builds under test now. Verified claims made on a different build are flagged for re-check.
+# Builds under test now. Verified vectors whose build.agent doesn't mention it are flagged for re-check.
 current_builds:
   linux: null
   windows: null

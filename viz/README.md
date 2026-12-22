@@ -1,7 +1,7 @@
 # ledger map (viz/)
 
 A drill-down map of a v0.3 ledger build: **program → surface → goal → vector → case**, with the
-facts the verdicts rest on in an Environment strip at the top. You can triage from it: mark cases
+facts the checks rest on in an Environment strip at the top. You can triage from it: mark cases
 not feasible, rule out vectors, flag follow-ups, and read the cited evidence. Every edit is written
 back into the ledger's markdown records, so it shows up in `git diff` like any other change.
 
@@ -52,7 +52,9 @@ cross-origin writes, because the ledger holds undisclosed findings.
 | fact | **Edit fact…** | `evidence_level`, `controlled_by`, `currently`, `applies_when` |
 | anything | **Follow up…** | appends to `followups:` |
 
-The server changes only those fields. IDs, surfaces, evidence lists and everything else stay
+Every edit is checked against `schema.yaml` before it's kept: a value the schema doesn't allow is
+refused and the file is left as it was. The dropdowns come from the schema too. The server changes
+only those fields. IDs, surfaces, evidence lists and everything else stay
 read-only here, and comments and formatting in the YAML are kept (round-trip editing with the
 `yaml` package). If a file changed on disk since you loaded it, for example because an agent wrote
 it, the edit is refused with a 409. Reload and redo it.

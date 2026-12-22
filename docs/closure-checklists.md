@@ -1,14 +1,15 @@
-# What an `unreachable` claim must have checked
+# What closing a vector must have checked
 
-A closure says "no way in". Copy the relevant list into the claim's `checked` field with what you
-found for each line, and copy anything you could not check into `gaps`. If a line's answer depends
-on the host or the build, it's an assumption: add it to `depends_on` and make the verdict
-`conditional`.
+A closed vector says "no way in by this route". Use the relevant list when you set
+`enumeration.complete: true` and mark candidates' checks `fails`: record how you covered each line in
+`enumeration.method`, and anything you could not check in `enumeration.gaps` (which keeps the vector
+open). If a line's answer depends on the host or the build, it's a fact: record it and cite it as a
+guard, which makes the candidate `blocked-if` rather than `blocked`.
 
-## For every claim
+## For every vector
 - [ ] Attacker tier stated, and you tested **as** that tier (not from an admin shell or High IL).
 - [ ] Build and binary IDs recorded; live binary matches the one in Ghidra (hash or size).
-- [ ] **Trigger:** can the attacker make the consumer act at all, on demand or on a schedule?
+- [ ] **Reach:** can the attacker make the consumer act at all, on demand or on a schedule?
 - [ ] **Effect:** when it acts, does attacker input reach the primitive?
 - [ ] **Delivery, not just acceptance:** input accepted by a transport (socket accept, pipe
       connect, queue mint) is not input delivered to the handler. Show the handler ran (log line,
@@ -30,7 +31,7 @@ on the host or the build, it's an assumption: add it to `depends_on` and make th
 - [ ] Parent dir owner, mode, sticky bit; who can pre-create the dir or name.
 - [ ] Name predictability (pid, timestamp resolution) and the race window.
 - [ ] Kernel or OS link protections that apply (`protected_*`, Windows hardlink/junction rules,
-      owner-aware reparse checks) → assumptions.
+      owner-aware reparse checks) → facts.
 - [ ] Namespace or root view used for the path (`setns`, `chroot`, `/proc/<pid>/root`).
 - [ ] Content control: what bytes land, and where read content goes (world-readable output,
       network, logs).
@@ -54,7 +55,7 @@ on the host or the build, it's an assumption: add it to `depends_on` and make th
       for underflow; signedness of compares.
 - [ ] Fuzzing was schema-aware (valid framing and checksums, real message types), not only
       random bytes.
-- [ ] **A fuzz-only negative stays `open`.** `unreachable` needs a bounds argument from the code, or
+- [ ] **A fuzz-only negative is `untested`.** A `fails` needs a bounds argument from the code, or
       proof that the input never reaches the parser.
 
 ## integrity

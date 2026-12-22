@@ -1,6 +1,6 @@
 ---
 name: backfill-ledger
-description: Turn an RE engagement's existing notes, test scripts and old claims into an ai-reversing-ledger (v0.3) tree, or fill in the "not started" catalog vectors of an existing ledger from those notes. Use whenever someone wants to backfill, import, convert, migrate or "ledger-ize" a messy engagement folder (markdown write-ups, staging scripts, PoCs), turn notes into vectors/surfaces/facts, or asks what the notes already say about a goal. Also use when handing a half-documented engagement to a new agent.
+description: Turn an RE engagement's existing notes, test scripts and findings into an ai-reversing-ledger tree, or fill in the "not started" catalog vectors of an existing ledger from those notes. Use whenever someone wants to backfill, import, convert, migrate or "ledger-ize" a messy engagement folder (markdown write-ups, staging scripts, PoCs), turn notes into vectors/surfaces/facts, or asks what the notes already say about a goal. Also use when handing a half-documented engagement to a new agent.
 ---
 
 # Backfill a ledger from notes
@@ -11,8 +11,9 @@ each other, and wrote plans that never ran. Your job is to record what was *show
 only *planned*, and leave silence as silence.
 
 The ledger tool lives in a repo (`ai-reversing-ledger`; ask where if you don't know). Every command
-below assumes `TOOL` points at it and `ENG` at the engagement folder. Read `TOOL/docs/schema-v0.3.md`
-once before writing records; [references/judgement.md](references/judgement.md) has the rules for
+below assumes `TOOL` points at it and `ENG` at the engagement folder. Run `python TOOL/ledger.py schema vector`
+(and `fact`, `surface`) once before writing records: it lists every field and allowed value,
+and `TOOL/docs/schema.md` explains the model; [references/judgement.md](references/judgement.md) has the rules for
 turning a passage into a decision. Read it before your first decision, not after.
 
 ## Pick the starting point
@@ -20,8 +21,7 @@ turning a passage into a decision. Read it before your first decision, not after
 | what's there | start at |
 |---|---|
 | notes and scripts, no `ledger/` | **A. From scratch** |
-| a v0.2 ledger (`claims/`) | `python TOOL/ledger.py migrate ENG/ledger ENG/ledger-v03 --map map.yaml` (see `TOOL/docs/migrate.md`), then **B** |
-| a v0.3 ledger with "not started" rows | **B. Fill the catalog** |
+| a ledger with "not started" rows | **B. Fill the catalog** |
 
 ## A. From scratch
 
@@ -36,7 +36,7 @@ turning a passage into a decision. Read it before your first decision, not after
    dirs, setuid/cap binaries, shared memory, parsed inputs, crash handlers. Take them from the notes'
    sweeps and recon, not just from findings, because closed surfaces matter as much. Give each
    `program:` (the binary that consumes it) and a `sweep_class`.
-4. **Facts.** Every sysctl, default, guard in the code, or build difference a verdict leans on.
+4. **Facts.** Every sysctl, default, guard in the code, or build difference a check leans on.
    Give each one `scope` (host / program / call-site / build), `applies_when`, `evidence_level` and
    `controlled_by`. Attacker abilities ("in the docker group", "has dtuser creds") are **not** facts:
    they're tiers or `needs:`.
@@ -67,12 +67,14 @@ turning a passage into a decision. Read it before your first decision, not after
    - a vector with candidates (what was tried, per check, at what evidence level);
    - `applicable: false` with a cited reason why the route can't exist here;
    - an update to an **existing** vector, usually its `enumeration`, when the notes show the enumeration
-     was done. Edit that file directly and stamp `by` / `date`;
+     was done. Edit that file directly, stamp `by` / `date`, and run `python TOOL/ledger.py check <file>`;
    - nothing, when the notes are silent or the passage is about something else. Most rows end here.
 
    [references/judgement.md](references/judgement.md) covers evidence levels, plans versus results,
    fuzz negatives, contradictions, cross-platform notes and secrets.
-5. **Write the decisions file**, `ENG/backfill/decisions-<date>.yaml`, and dry-run it:
+5. **Write the decisions file**, `ENG/backfill/decisions-<date>.yaml`, and dry-run it. The dry run
+   checks every record against the schema and writes nothing if any fails, so fix what it reports
+   (misspelt values, unknown fields, free-text `needs`) rather than working around it:
    ```
    python TOOL/ledger.py add ENG/backfill/decisions-<date>.yaml --root ENG/ledger --author <you> --dry-run
    ```
@@ -104,7 +106,7 @@ vectors:
       - id: c1
         title: Per-crash report files
         checks:
-          reach:  {result: holds, evidence_level: observed, requires: [A-L005]}
+          reach:  {result: holds, evidence_level: observed, requires: [F-L005]}
           effect: {result: holds, evidence_level: observed, note: "O_CREAT, no O_NOFOLLOW/O_EXCL"}
     followups: [{text: "Record the final mode of summary.txt", next: true}]
     evidence: {docs: ["notes/corepattern.md#Complete file-op enumeration"], scripts: ["staging/x.sh"]}

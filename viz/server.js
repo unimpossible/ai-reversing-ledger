@@ -62,9 +62,9 @@ function loadLedger() {
 
 // ---------------------------------------------------------------- records on disk
 // Find a record by id on disk (not via ledger.json, which may predate a record just created).
-const FOLDERS = { vectors: 'vector', assumptions: 'assumption', surfaces: 'surface' };
+const FOLDERS = { vectors: 'vector', facts: 'fact', surfaces: 'surface' };
 function recordFile(id) {
-  if (!/^[A-Z]{1,2}-[A-Z]\d{2,3}$/.test(String(id))) throw httpError(400, `bad record id ${id}`);
+  if (!/^(V|F|S|SW)-[LWMAIX]\d{3}$/.test(String(id))) throw httpError(400, `bad record id ${id}`);
   for (const [folder, type] of Object.entries(FOLDERS)) {
     const dir = path.join(ledgerRoot, folder);
     if (!fs.existsSync(dir)) continue;
@@ -88,7 +88,7 @@ function joinRecord({ nl, fm, body }) {
 const ALLOWED = {
   vector: [['applicable'], ['reason'], ['enumeration'], ['followups'], ['candidates', '*', 'checks'],
     ['candidates', '*', 'followups'], ['candidates', '*', 'title'], ['candidates', '*', 'where']],
-  assumption: [['evidence_level'], ['controlled_by'], ['currently'], ['applies_when'], ['followups']],
+  fact: [['evidence_level'], ['controlled_by'], ['currently'], ['applies_when'], ['followups']],
   surface: [['followups']],
 };
 function allowed(type, p) {
@@ -123,7 +123,16 @@ function applyOps(id, expectedMtime, ops) {
     } else throw httpError(400, `unknown op ${o.op}`);
   }
   parts.fm = doc.toString({ lineWidth: 110 });
+  const before = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, joinRecord(parts), 'utf8');
+  // the record must still match schema.yaml; if not, put the old file back and say why
+  try {
+    execFileSync(PY, [path.join(TOOL, 'ledger.py'), 'check', file, '--root', ledgerRoot], { stdio: 'pipe' });
+  } catch (e) {
+    fs.writeFileSync(file, before, 'utf8');
+    const out = String(e.stdout || e.stderr || e.message).split(/\r?\n/).filter(l => l.startsWith('ERROR')).join('\n');
+    throw httpError(422, `Not saved: the edit doesn't match schema.yaml.\n${out || e.message}`);
+  }
   dirty = true;
 }
 
@@ -189,7 +198,6 @@ function citedRefs(data) {
   const refs = new Set();
   const add = ev => { for (const k of ['docs', 'scripts', 'outputs']) for (const x of (ev && ev[k]) || []) refs.add(String(x)); };
   for (const v of Object.values(data.vectors)) add(v.evidence);
-  for (const c of Object.values(data.claims || {})) add(c.evidence);
   return refs;
 }
 

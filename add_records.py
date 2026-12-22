@@ -6,7 +6,7 @@ Used by backfills: an agent reads notes, writes its decisions into one reviewabl
 and this command turns them into records with the next free IDs and standard file names.
 It only creates records; it never edits or deletes existing ones.
 
-    facts:                       # -> assumptions/A-<P>NNN-*.md
+    facts:                       # -> facts/F-<P>NNN-*.md
       - ref: f1                  # optional local name, cite it below as "@f1"
         title: fs.protected_symlinks = 1
         platform: linux
@@ -41,9 +41,9 @@ import yaml
 
 from attack_tree import GOAL_REF, as_list
 
-LETTER = {"linux": "L", "windows": "W", "macos": "M", "android": "A", "ios": "I", "any": "X", "both": "X"}
-FOLDER = {"A": "assumptions", "S": "surfaces", "V": "vectors"}
-TYPE = {"A": "assumption", "S": "surface", "V": "vector"}
+LETTER = {"linux": "L", "windows": "W", "macos": "M", "android": "A", "ios": "I", "any": "X"}
+FOLDER = {"F": "facts", "S": "surfaces", "V": "vectors"}
+TYPE = {"F": "fact", "S": "surface", "V": "vector"}
 
 
 def slug(s: str, n: int = 48) -> str:
@@ -54,12 +54,13 @@ def slug(s: str, n: int = 48) -> str:
     return (cut[:cut.rfind("-")] if "-" in cut else s[:n]).rstrip("-")
 
 
-def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str = "", dry_run: bool = False) -> int:
+def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str = "", dry_run: bool = False,
+        cfg: dict | None = None) -> int:
     root = root.resolve()
     d = yaml.safe_load(decisions.read_text(encoding="utf-8")) or {}
     used = {}
     for rid in records:
-        m = re.match(r"^(A|S|V)-([LWMAIX])(\d{2,3})$", rid)
+        m = re.match(r"^(F|S|V)-([LWMAIX])(\d{3})$", rid)
         if m:
             k = (m.group(1), m.group(2))
             used[k] = max(used.get(k, 0), int(m.group(3)))
@@ -83,12 +84,12 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
         return v
 
     plans = []
-    for kind, key in (("A", "facts"), ("S", "surfaces")):
+    for kind, key in (("F", "facts"), ("S", "surfaces")):
         for i, e in enumerate(as_list(d.get(key))):
             e = dict(e)
-            plat = "any" if e.get("platform") == "both" else e.get("platform")
-            if not e.get("title") or not plat:
-                errors.append(f"{key}[{i}]: needs title and platform")
+            plat = e.get("platform")
+            if not e.get("title") or plat not in LETTER:
+                errors.append(f"{key}[{i}]: needs a title and a platform (one of {', '.join(LETTER)})")
                 continue
             rid = next_id(kind, plat)
             if e.get("ref"):
@@ -120,6 +121,9 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
             errors.append(f"{where}: needs candidates, or applicable: false with a reason")
             continue
         e.setdefault("platform", s.get("platform"))
+        if e["platform"] not in LETTER:
+            errors.append(f"{where}: platform '{e['platform']}' is not one of {', '.join(LETTER)}")
+            continue
         if not e.get("title"):
             e["title"] = f"{catalog['vectors'][e['primitive']][e['vector']].get('title', e['vector'])}: {s.get('title', '')}"[:90]
         plans.append(("V", next_id("V", e["platform"]), e))
@@ -130,8 +134,12 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
         print(f"nothing written ({len(errors)} errors)")
         return 1
 
+    import schema
+    checker = schema.Validator(schema.resolved(dict(cfg or {}, tiers=(cfg or {}).get("tiers") or
+                                                      ["unpriv", "container-user", "service-user", "admin", "cluster"]),
+                                               catalog))
     today = datetime.date.today().isoformat()
-    order = {"A": ["id", "type", "title", "platform", "kind", "scope", "program", "function", "applies_when",
+    order = {"F": ["id", "type", "title", "platform", "scope", "program", "function", "applies_when",
                    "evidence_level", "controlled_by", "currently", "observed", "breaks_if"],
              "S": ["id", "type", "title", "platform", "class", "sweep_class", "program", "consumer",
                    "consumer_priv", "access", "discovered_by"],
@@ -145,9 +153,6 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
             if k in e and k not in fm:
                 fm[k] = e.pop(k)
         fm.update(e)
-        if kind == "A":
-            fm.setdefault("kind", {"host": "host-config", "program": "code-guard", "call-site": "code-guard",
-                                   "build": "build"}.get(fm.get("scope"), "environment"))
         for holder in [fm] + [c for c in as_list(fm.get("candidates")) if isinstance(c, dict)]:
             for f in as_list(holder.get("followups")):
                 if isinstance(f, dict):
@@ -160,14 +165,24 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
             fm.setdefault("status", "draft")
             fm.setdefault("added", today)
         path = root / FOLDER[kind] / f"{rid}-{slug(fm['title'])}.md"
-        created.append((rid, path))
+        bad = checker.errors(fm)
+        if bad:
+            errors.extend(bad)
+            continue
+        created.append((rid, path, fm, body))
+    if errors:   # schema problems: write nothing, so a decisions file applies whole or not at all
+        for x in errors:
+            print("ERROR", x)
+        print(f"nothing written ({len(errors)} schema errors; see `python ledger.py schema vector`)")
+        return 1
+    for rid, path, fm, body in created:
         if dry_run:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         text = "---\n" + yaml.safe_dump(fm, sort_keys=False, allow_unicode=True, width=110) + "---\n\n"
         text += f"# {rid} {fm['title']}\n\n{body}\n" if body else f"# {rid} {fm['title']}\n"
         path.write_text(text, encoding="utf-8")
-    for rid, path in created:
+    for rid, path, _fm, _body in created:
         print(f"{'would write' if dry_run else 'wrote'} {rid}  {path.relative_to(root)}")
     if refs:
         print("refs: " + ", ".join(f"@{k}={v}" for k, v in refs.items()))

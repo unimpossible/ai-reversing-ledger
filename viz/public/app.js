@@ -385,8 +385,7 @@ function vectorBlock(v, short) {
     row('enumeration', `${e.complete ? 'complete' : '<b>not complete</b>'}${e.method ? ' — ' + esc(e.method) : ''}${e.note ? `<div class="reason">${esc(e.note)}</div>` : ''}`) +
     row('gaps', (e.gaps || []).map(g => `<div>${esc(g)}</div>`).join('')) +
     row('program', esc(v.program)) +
-    row('record', esc([v.author && `by ${v.author}`, v.verified_by && `verified by ${v.verified_by}`].filter(Boolean).join(', '))) +
-    row('from', esc((v.from_claims || []).join(', '))) + '</table>';
+    row('record', esc([v.author && `by ${v.author}`, v.verified_by && `verified by ${v.verified_by}`].filter(Boolean).join(', '))) + '</table>';
   const ev = v.evidence || {};
   const list = ['docs', 'scripts', 'outputs', 'functions'].filter(k => (ev[k] || []).length);
   if (list.length) {
@@ -401,7 +400,7 @@ function factPanel(fid) {
   panelFact = fid;
   const f = D.facts[fid], c = f.cited, fl = f.flips;
   const refList = xs => xs.length ? '<ul>' + xs.map(x => `<li>${jump('C:' + x.ref, x.ref)} (${esc(x.check)})${x.why ? ` — ${esc(x.why)}` : ''}</li>`).join('') + '</ul>' : '<div class="reason">none</div>';
-  $('#panel').innerHTML = `<h2>${esc(f.title)}</h2><code>${esc(fid)}</code>${f.legacy_id ? ` <span class="hint">was ${esc(f.legacy_id)}</span>` : ''}` +
+  $('#panel').innerHTML = `<h2>${esc(f.title)}</h2><code>${esc(fid)}</code>` +
     `<div class="actions">${btn('fact', 'Edit fact…', { id: fid })}${btn('followup', 'Follow up…', { id: fid })}${btn('notes', 'Edit notes', { id: fid })}</div>` +
     followupList(fid, f.followups) + `<table>` +
     ['platform', 'scope', 'program', 'function', 'applies_when', 'evidence_level', 'controlled_by', 'currently', 'observed', 'breaks_if', 'note']

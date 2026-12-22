@@ -4,7 +4,7 @@ Goal      surface x primitive x attacker tier            computed, no file
 Vector    one catalog entry (catalog.yaml) for a goal     vectors/V-L001-*.md
 Candidate one concrete case found by enumerating a vector inside the vector file
 Check     reach / control / effect, all must hold         inside the candidate
-Fact      something true or false about the target        assumptions/A-L001-*.md
+Fact      something true or false about the target        facts/F-L001-*.md
 
 Two kinds of condition hang off a check, and they fail in opposite directions:
   guards:   facts that make a check FAIL ("blocked if")     wrong -> false closure
@@ -20,16 +20,19 @@ from pathlib import Path
 
 import yaml
 
-CHECKS = ["reach", "control", "effect"]
-CHECK_RESULTS = ["holds", "fails", "untested", "disputed"]
-EVIDENCE_LEVELS = ["observed", "code", "documented", "inferred", "asserted"]   # strongest first
+import schema as _schema
+
+# Values come from schema.yaml; only the computed statuses (never written by hand) are defined here.
+CHECKS = list(_schema.load()["definitions"]["candidate"]["properties"]["checks"]["properties"])
+CHECK_RESULTS = _schema.values("check_result")
+EVIDENCE_LEVELS = _schema.values("evidence_level")   # strongest first
 WEAK_EVIDENCE = {"inferred", "asserted"}
-FACT_SCOPES = ["host", "program", "call-site", "build"]
-CONTROLLED_BY = ["vendor", "build", "os-default", "product-config", "customer-config"]
-APPLIES = ["yes", "no", "unknown"]
+FACT_SCOPES = _schema.values("scope")
+CONTROLLED_BY = _schema.values("controlled_by")
+APPLIES = _schema.values("applies")
 CAND_STATUSES = ["works", "works-if", "disputed", "unproven", "untested", "blocked-if", "blocked"]
 STATUSES = ["found", "found-if", "disputed", "open", "closed-if", "closed", "n/a"]   # precedence order
-GOAL_REF = re.compile(r"^(S-[LWMAIX]\d{2,3}):([a-z-]+)@([\w-]+)$")
+GOAL_REF = re.compile(r"^(S-[LWMAIX]\d{3}):([a-z-]+)@([\w-]+)$")
 CAND_REF = re.compile(r"^(V-[LWMAIX]\d{3})#(c\d+)$")
 TIER_REF = re.compile(r"^tier:([\w-]+)$")
 
@@ -92,82 +95,51 @@ def vector_program(v, records):
 
 # ---------------------------------------------------------------- validation
 def validate(records, cfg, catalog):
+    """Rules that need more than one record, or are advice. Field shapes and values are checked
+    against schema.yaml by ledger.py before this runs."""
     errors, warnings = [], []
     tiers = cfg.get("tiers") or []
     for rid, r in records.items():
         t = r.get("type")
-        if t == "assumption":
+        if t == "fact":
             if not r.get("scope"):
                 warnings.append(f"{rid}: no scope (host | program | call-site | build); treated as host-wide")
-            elif r["scope"] not in FACT_SCOPES:
-                errors.append(f"{rid}: scope '{r['scope']}' not in {FACT_SCOPES}")
-            if r.get("scope") in ("program", "call-site") and not r.get("program"):
-                errors.append(f"{rid}: scope {r['scope']} needs program:")
             if r.get("scope") == "call-site" and not r.get("function"):
                 warnings.append(f"{rid}: call-site fact without function:")
-            el = r.get("evidence_level")
-            if el is None:
+            if r.get("evidence_level") is None:
                 warnings.append(f"{rid}: no evidence_level; treated as asserted")
-            elif el not in EVIDENCE_LEVELS:
-                errors.append(f"{rid}: evidence_level '{el}' not in {EVIDENCE_LEVELS}")
-            cb = r.get("controlled_by")
-            if cb is None:
+            if r.get("controlled_by") is None:
                 warnings.append(f"{rid}: no controlled_by")
-            elif cb not in CONTROLLED_BY:
-                errors.append(f"{rid}: controlled_by '{cb}' not in {CONTROLLED_BY}")
-            if r.get("currently") not in (None, True, False, "unknown"):
-                errors.append(f"{rid}: currently must be true, false or unknown")
-        for where, holder in [(rid, r)] + [(f"{rid}#{c.get('id')}", c) for c in as_list(r.get("candidates"))
-                                            if isinstance(c, dict)]:
-            for i, f in enumerate(as_list(holder.get("followups"))):
-                if not isinstance(f, dict) or not str(f.get("text", "")).strip():
-                    errors.append(f"{where}: followups[{i}] needs text")
-                    continue
-                for k in ("next", "done"):
-                    if k in f and not isinstance(f[k], bool):
-                        errors.append(f"{where}: followups[{i}].{k} must be true or false")
         if t != "vector":
             continue
-        prim = r.get("primitive")
-        if prim not in catalog["vectors"]:
-            errors.append(f"{rid}: primitive '{prim}' has no catalog")
-        elif r.get("vector") not in catalog["vectors"][prim]:
-            errors.append(f"{rid}: vector '{r.get('vector')}' is not in the {prim} catalog "
-                          f"({', '.join(catalog['vectors'][prim])}); add it under catalog_add in ledger.yaml")
-        if r.get("attacker") not in tiers:
-            errors.append(f"{rid}: attacker '{r.get('attacker')}' not in tiers {tiers}")
+        if r.get("status") == "verified":
+            if not r.get("verified_by"):
+                errors.append(f"{rid}: status verified without verified_by")
+            elif r.get("verified_by") == r.get("author"):
+                errors.append(f"{rid}: verified_by == author ({r.get('author')}); needs a different reviewer")
         if r.get("surface") not in records or records[r["surface"]].get("type") != "surface":
             errors.append(f"{rid}: surface {r.get('surface')} does not exist")
         if r.get("applicable") is False:
-            if not r.get("reason"):
-                errors.append(f"{rid}: applicable: false needs a reason")
             continue
         prog = prog_key(vector_program(r, records))
         seen = set()
         for c in as_list(r.get("candidates")):
+            if not isinstance(c, dict):
+                continue
             cid = c.get("id")
             where = f"{rid}#{cid}"
-            if not cid or not re.match(r"^c\d+$", str(cid)):
-                errors.append(f"{rid}: candidate id '{cid}' should be c1, c2, ...")
             if cid in seen:
                 errors.append(f"{where}: duplicate candidate id")
             seen.add(cid)
             for name, raw in (c.get("checks") or {}).items():
-                if name not in CHECKS:
-                    errors.append(f"{where}: unknown check '{name}' (use {CHECKS})")
-                    continue
+                if name not in CHECKS or not isinstance(raw, dict):
+                    continue          # schema error already reported
                 ch = norm_check(raw)
-                if ch["result"] not in CHECK_RESULTS:
-                    errors.append(f"{where}.{name}: result '{ch['result']}' not in {CHECK_RESULTS}")
-                if ch.get("evidence_level") and ch["evidence_level"] not in EVIDENCE_LEVELS:
-                    errors.append(f"{where}.{name}: evidence_level '{ch['evidence_level']}' not in {EVIDENCE_LEVELS}")
                 for g in ch["guards"]:
                     f = records.get(g["fact"])
-                    if not f or f.get("type") != "assumption":
-                        errors.append(f"{where}.{name}: guard {g['fact']} is not a fact (assumptions/)")
+                    if not f or f.get("type") != "fact":
+                        errors.append(f"{where}.{name}: guard {g['fact']} is not a fact (facts/)")
                         continue
-                    if g["applies"] not in APPLIES:
-                        errors.append(f"{where}.{name}: guard {g['fact']} applies '{g['applies']}' not in {APPLIES}")
                     if f.get("scope") in ("program", "call-site") and prog_key(f.get("program")) != prog:
                         errors.append(f"{where}.{name}: guard {g['fact']} is scoped to {f.get('program')}; "
                                       f"it cannot protect {vector_program(r, records)}. Record the guard for this "
@@ -175,13 +147,11 @@ def validate(records, cfg, catalog):
                     if f.get("applies_when") and g["applies"] == "unknown":
                         warnings.append(f"{where}.{name}: guard {g['fact']} only protects when "
                                         f"'{f['applies_when']}'; say whether it applies here (applies: yes|no + why)")
-                    if g["applies"] == "no" and not g.get("why"):
-                        errors.append(f"{where}.{name}: guard {g['fact']} applies: no needs a why")
-                    if f.get("platform") not in (r.get("platform"), "any", "both"):
+                    if f.get("platform") not in (r.get("platform"), "any"):
                         errors.append(f"{where}.{name}: guard {g['fact']} is for {f.get('platform')}")
                 for q in ch["requires"]:
                     f = records.get(q)
-                    if not f or f.get("type") != "assumption":
+                    if not f or f.get("type") != "fact":
                         errors.append(f"{where}.{name}: requires {q} is not a fact")
                     elif f.get("scope") in ("program", "call-site") and prog_key(f.get("program")) != prog:
                         errors.append(f"{where}.{name}: requires {q}, scoped to {f.get('program')}, not this program")
@@ -199,12 +169,8 @@ def validate(records, cfg, catalog):
                             errors.append(f"{where}.{name}: needs {n}: tier {m.group(3)} not in {tiers}")
                         continue
                     m = CAND_REF.match(n)
-                    if m:
-                        if m.group(1) not in records:
-                            errors.append(f"{where}.{name}: needs {n}: vector {m.group(1)} does not exist")
-                        continue
-                    errors.append(f"{where}.{name}: needs '{n}' must be tier:<tier>, <S-id>:<primitive>@<tier> "
-                                  "or <V-id>#<cN>. Free text is not allowed: link the precondition to the map.")
+                    if m and m.group(1) not in records:
+                        errors.append(f"{where}.{name}: needs {n}: vector {m.group(1)} does not exist")
     return errors, warnings
 
 
@@ -380,7 +346,7 @@ def best(statuses):
 # ---------------------------------------------------------------- export
 def export(records, cfg, catalog, errors, warnings):
     m = Model(records, cfg, catalog).run()
-    facts = {k: r for k, r in records.items() if r.get("type") == "assumption"}
+    facts = {k: r for k, r in records.items() if r.get("type") == "fact"}
     cited = {f: {"guards": [], "not_applying": [], "requires": []} for f in facts}
     for vid, v in m.vectors.items():
         for c in as_list(v.get("candidates")):
@@ -441,13 +407,12 @@ def export(records, cfg, catalog, errors, warnings):
         programs[name]["surfaces"].append(sid)
     return {
         "todo": todo(records, m),
-        "schema": "0.3", "engagement": cfg.get("engagement"), "tiers": cfg.get("tiers"),
+"engagement": cfg.get("engagement"), "tiers": cfg.get("tiers"),
         "catalog": catalog, "statuses": STATUSES, "candidate_statuses": CAND_STATUSES,
         "programs": programs,
         "surfaces": {k: clean(r) for k, r in records.items() if r.get("type") == "surface"},
         "facts": {k: clean(r) | {"cited": cited[k], "flips": flips[k]} for k, r in facts.items()},
         "vectors": vectors, "goals": goals,
-        "claims": {k: clean(r) for k, r in records.items() if r.get("type") == "claim"},
         "errors": errors, "warnings": warnings,
     }
 
@@ -457,7 +422,7 @@ def todo(records, m):
     items = []
     for rid, r in records.items():
         kind = r.get("type")
-        if kind not in ("vector", "assumption", "surface"):
+        if kind not in ("vector", "fact", "surface"):
             continue
         holders = [(rid, r, kind)]
         if kind == "vector":
@@ -506,7 +471,7 @@ def review_section(data) -> list[str]:
     """REVIEW.md lines for the v0.3 records."""
     if not data["vectors"]:
         return []
-    out = ["## Goals (v0.3)", "",
+    out = ["## Goals", "",
            "| goal | status | vectors (found / open / closed / not started) |", "|---|---|---|"]
     for g in sorted(data["goals"], key=lambda g: (STATUSES.index(g["status"]), g["key"])):
         c = defaultdict(int)

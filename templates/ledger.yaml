@@ -1,8 +1,8 @@
 # Ledger configuration for {{NAME}}, read by ledger.py
 engagement: {{NAME}}
-# Attacker tiers, lowest privilege first. Vectors and claims use these names in `attacker`; `needs: tier:<name>`.
+# Attacker tiers, lowest privilege first. Vectors use these names in `attacker` and `needs: tier:<name>`.
 tiers: [{{TIERS}}]
-# Builds under test now. Verified claims made on a different build are flagged for re-check.
+# Builds under test now. Verified vectors whose build.agent doesn't mention it are flagged for re-check.
 current_builds:
   linux: null
   windows: null
@@ -10,8 +10,6 @@ current_builds:
 paths:
   docs: {{DOCS}}
   staging: {{STAGING}}
-# Record work as vectors (docs/schema-v0.3.md). Remove this line to use v0.2 claims.
-schema: '0.3'
 # Extra vectors for this engagement, added to catalog.yaml (you can add, not remove):
 # catalog_add:
 #   file-write:
