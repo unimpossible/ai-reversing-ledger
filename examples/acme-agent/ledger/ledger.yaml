@@ -1,12 +1,30 @@
 # Ledger configuration for acme-agent, read by ledger.py
 engagement: acme-agent
-# Attacker tiers, lowest privilege first. Vectors use these names in `attacker` and `needs: tier:<name>`.
-tiers: [unpriv, svc-user, admin]
+# Attacker tiers, lowest privilege first, each with where it starts (its foothold). Vectors use the names
+# in `attacker` and `needs: tier:<name>`. `ledger.py schema` lists the footholds.
+tiers:
+  network: network-peer
+  unpriv: local-user
+  svc-user: service-account
+  admin: admin
+# Positions nobody will work here, and why.
+positions_out:
+  admin: root already controls the host
+  container: the agent isn't deployed to container hosts
+  app-visitor: it doesn't hook other applications
+  on-path: it makes no outbound connections
+  internet: no cloud side
+  credential-holder: no cloud side
+  tenant-user: no cloud side
+  tenant-admin: no cloud side
+  other-tenant: no cloud side
+  vendor: no cloud side
 # Builds under test now. Verified vectors whose build.agent doesn't mention it are flagged for re-check.
 current_builds:
   linux: null
   windows: null
-# Folders relative to this ledger/ folder. Used for the "scripts nobody cites" report.
+# EVERY folder that holds notes or scripts, relative to this ledger/ folder (reports and PoC folders too).
+# build lists each file no record accounts for; a folder missing here is never checked.
 paths:
-  docs: ../notes
-  staging: ../staging
+  docs: [../notes]
+  staging: [../staging]

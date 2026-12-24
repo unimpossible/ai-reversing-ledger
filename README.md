@@ -23,6 +23,12 @@ Free-form notes pile up by subsystem, but they can't answer:
   happens to exist cites that fact. Switch the fact off in the map and see everything that reopens.
 - **What does it really need?** Attacker preconditions must point at a tier or at another goal on
   the map, never at a sentence like "assuming creds".
+- **Did we think of every place to start?** There's a fixed list of starting positions on the host, on the
+  network and in the cloud. An engagement gives each one an attacker tier or a reason it's out, and the map
+  shows which have been tried, by what the attacker gets.
+- **Is that how it ships?** Facts say who decides them (product, OS default, admin) and whether they
+  hold on a default install.
+- **Did the notes make it onto the map?** `build` lists every note and script that no record accounts for.
 - **Did anyone else check?** `status: verified` requires a `verified_by` different from the author.
 
 ## Records
@@ -53,10 +59,11 @@ pip install -r requirements.txt
 # try the fictional example
 python ledger.py build --root examples/acme-agent/ledger
 #   8 vectors, 5 surfaces; 0 errors, 0 warnings
+#   sources: 5 notes and scripts, 1 not accounted for
 cd viz && npm install && npm start        # the map, http://127.0.0.1:8077
 
 # start a real engagement (keep it OUTSIDE this repo)
-python ledger.py init E:\Projects\hackerone\acme --name acme --tiers unpriv svc-user admin cluster --docs ../notes --staging ../staging
+python ledger.py init E:\Projects\hackerone\acme --name acme --docs ../notes --staging ../staging
 python ledger.py new surface --root E:\Projects\hackerone\acme\ledger --platform linux --title "/run/acme.sock (0666 root)"
 python ledger.py build --root E:\Projects\hackerone\acme\ledger
 ```

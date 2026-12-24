@@ -54,7 +54,8 @@ def resolved(cfg: dict, catalog: dict) -> dict:
     d = s["definitions"]
     tiers = cfg.get("tiers") or []
     if tiers:
-        d["tier"] = {"description": d["tier"]["description"], "enum": list(tiers)}
+        d["tier"] = {"description": d["tier"]["description"], "enum": list(tiers),
+                     "enumDescriptions": dict(tiers) if isinstance(tiers, dict) else {}}
     rules = []
     for prim, vecs in (catalog.get("vectors") or {}).items():
         rules.append({"if": {"properties": {"primitive": {"const": prim}}, "required": ["primitive"]},

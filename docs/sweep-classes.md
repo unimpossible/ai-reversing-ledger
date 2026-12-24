@@ -44,6 +44,13 @@ Rules that apply to every class:
 | `exec-classification-inputs` | trace privileged processes for reads of other processes' `/proc/<pid>/{cmdline,exe,environ,root}` and for ELF parsing of attacker binaries |
 | `config-dir-perms` | `ls -ld` every config/runtime dir the trace shows, plus group membership of the attacker |
 | `sdk-endpoint` | product-specific; enumerate via the listener classes above rather than by name |
+| `captured-traffic` | processes that read traffic they didn't listen for: `getcap` / CapEff for `cap_net_raw` and `cap_bpf`, `ss -0 -p` (packet sockets), pcap or eBPF imports. Remote input, even with no open port |
+| `tailed-log-files` | log rules in the product's config or console × writability of each path by the attacker tier |
+| `plugin-interpreters` | bundled interpreters and plugin runtimes the agent starts: their processes, module search paths, working directories, and who can change the plugin's configuration |
+| `outbound-connections` | connections the product opens: `ss -tnp` while it starts, updates and idles; its server list, proxy and CA settings; every fallback address |
+| `pushed-commands` | settings, code and actions the cloud can send: message types in the binary, the vendor's API and permission docs, and what changes on disk after a change in the console |
+| `in-process-request-hooks` | code the product loads into other applications that reads their requests: headers, cookies, special URLs, beacons. List the hooks per language agent |
+| `cloud-endpoints` | APIs and consoles in the vendor's cloud and any relay (gateway, proxy) in front of them, per credential type. Check the programme scope first |
 
 ## Windows
 
@@ -60,9 +67,6 @@ Rules that apply to every class:
 | `com-servers` | out-of-process COM servers the agent registers: `HKLM\SOFTWARE\Classes\CLSID\*\LocalServer32` and AppIDs pointing at agent binaries; launch/access permissions with OleViewDotNet or `Get-ComClass` (NtObjectManager) |
 | `dll-search-order` | Procmon on each privileged agent process, filter `NAME NOT FOUND` for `.dll`; check every searched directory (and each `PATH` entry) with `accesschk -dwq Users <dir>` |
 | `wer-crash-handlers` | `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\RuntimeExceptionHelperModules` and `\LocalDumps`, plus any vendor crash handler (its triggering conditions and the dirs it writes to) |
-| `com-servers` | CLSIDs with `LocalServer32` pointing at vendor binaries; OleViewDotNet for launch/access permissions |
-| `dll-search-order` | Procmon: `Result is NAME NOT FOUND` and `Path ends with .dll` for SYSTEM vendor processes; writability of every directory searched |
-| `wer-crash-handlers` | `AeDebug`, WER `LocalDumps`, IFEO keys; the vendor's own crash handler and what triggers it |
 
 ## Host settings to record as facts
 

@@ -1,4 +1,4 @@
-"""attack_tree.py: the v0.3 model (docs/design/claims-v0.3.md), used by ledger.py.
+"""attack_tree.py: the v0.3 model (docs/design/model.md), used by ledger.py.
 
 Goal      surface x primitive x attacker tier            computed, no file
 Vector    one catalog entry (catalog.yaml) for a goal     vectors/V-L001-*.md
@@ -30,6 +30,16 @@ WEAK_EVIDENCE = {"inferred", "asserted"}
 FACT_SCOPES = _schema.values("scope")
 CONTROLLED_BY = _schema.values("controlled_by")
 APPLIES = _schema.values("applies")
+FOOTHOLDS = _schema.values("foothold")
+GAINS = _schema.load()["definitions"]["primitive"]["gains"]              # primitive -> kind of finding
+DECIDED_BY = _schema.load()["definitions"]["controlled_by"]["decided_by"]  # controlled_by -> product | os | admin
+# Tier name -> foothold, lowest privilege first; `ledger.py init` writes these into ledger.yaml.
+DEFAULT_TIERS = {"internet": "internet", "network": "network-peer", "app-visitor": "app-visitor",
+                 "on-path": "on-path", "other-tenant": "other-tenant", "agent-token": "credential-holder",
+                 "tenant-user": "tenant-user", "unpriv": "local-user", "container-user": "container",
+                 "container-root": "container", "service-user": "service-account", "admin": "admin",
+                 "tenant-admin": "tenant-admin", "vendor-cloud": "vendor"}
+SIDES = _schema.load()["definitions"]["foothold"]["sides"]
 CAND_STATUSES = ["works", "works-if", "disputed", "unproven", "untested", "blocked-if", "blocked"]
 STATUSES = ["found", "found-if", "disputed", "open", "closed-if", "closed", "n/a"]   # precedence order
 GOAL_REF = re.compile(r"^(S-[LWMAIX]\d{3}):([a-z-]+)@([\w-]+)$")
@@ -98,7 +108,22 @@ def validate(records, cfg, catalog):
     """Rules that need more than one record, or are advice. Field shapes and values are checked
     against schema.yaml by ledger.py before this runs."""
     errors, warnings = [], []
-    tiers = cfg.get("tiers") or []
+    tiers = cfg.get("tiers") or {}
+    if not isinstance(tiers, dict):
+        errors.append("ledger.yaml: tiers must map each tier to a foothold, e.g. `unpriv: local-user` "
+                      f"(footholds: {', '.join(FOOTHOLDS)})")
+        tiers = dict.fromkeys(tiers)
+    else:
+        errors += [f"ledger.yaml: tier {t}: foothold '{f}' is not one of {', '.join(FOOTHOLDS)}"
+                   for t, f in tiers.items() if f not in FOOTHOLDS]
+        out = cfg.get("positions_out") or {}
+        errors += [f"ledger.yaml: positions_out: '{f}' is not a foothold" for f in out if f not in FOOTHOLDS]
+        errors += [f"ledger.yaml: positions_out: {f}: give a reason" for f, why in out.items() if not why]
+        missing = [f for f in FOOTHOLDS if f not in tiers.values() and f not in out]
+        if missing:
+            warnings.append("ledger.yaml: no attacker tier starts from " + ", ".join(missing)
+                            + "; add one to tiers, or say why not under positions_out")
+    tiers = list(tiers)
     for rid, r in records.items():
         t = r.get("type")
         if t == "fact":
@@ -110,6 +135,8 @@ def validate(records, cfg, catalog):
                 warnings.append(f"{rid}: no evidence_level; treated as asserted")
             if r.get("controlled_by") is None:
                 warnings.append(f"{rid}: no controlled_by")
+            elif DECIDED_BY[r["controlled_by"]] != "product" and r.get("on_default_install") is None:
+                warnings.append(f"{rid}: say whether it's true on_default_install (true | false | unknown)")
         if t != "vector":
             continue
         if r.get("status") == "verified":
@@ -178,7 +205,8 @@ def validate(records, cfg, catalog):
 class Model:
     def __init__(self, records, cfg, catalog, override=None):
         self.records, self.cfg, self.catalog = records, cfg, catalog
-        self.tiers = cfg.get("tiers") or []
+        self.tiers = list(cfg.get("tiers") or [])
+        self.classes = {k: r.get("class") for k, r in records.items() if r.get("type") == "surface"}
         self.override = override or {}          # fact id -> False for what-if
         self.vectors = {k: v for k, v in records.items() if v.get("type") == "vector"}
         self.cand_status = {}                   # "V-L001#c1" -> (status, reasons, extra)
@@ -191,8 +219,35 @@ class Model:
         cur = (self.records.get(fid) or {}).get("currently")
         return cur is not False
 
+    def on_default(self, fid):
+        """Is the fact true before anyone changes a setting? Product facts don't vary by install."""
+        f = self.records.get(fid) or {}
+        if DECIDED_BY.get(f.get("controlled_by")) == "product":
+            return f.get("currently") is not False
+        return {True: True, False: False}.get(f.get("on_default_install"))
+
+    def profile(self, ref, c):
+        """What decides a candidate's status, and what it would be on a default install.
+
+        Blocked: only the guards that block it. Otherwise: the facts and findings it needs."""
+        st, _, extra = self.cand_status[ref]
+        settled = st in ("blocked", "blocked-if")
+        facts = extra["blocking"] if settled else extra["required"]
+        rests = {DECIDED_BY.get((self.records.get(f) or {}).get("controlled_by"), "admin") for f in facts}
+        if not settled and any(not TIER_REF.match(n) for raw in (c.get("checks") or {}).values()
+                               for n in norm_check(raw)["needs"]):
+            rests.add("finding")
+        d = [self.on_default(f) for f in facts]
+        default = None
+        if d and st == "works-if":
+            default = "doesn't work" if False in d else "unknown" if None in d else "works"
+        elif d and st == "blocked-if":
+            default = "blocked" if True in d else "unknown" if None in d else "not blocked"
+        return {"rests_on": sorted(rests), "default_install": default}
+
     def eval_candidate(self, v, c):
         reasons, weak, conds = [], [], []
+        blocking, required = [], []            # facts that make a check fail / that a holding check needs
         rank = self.tiers.index(v["attacker"]) if v.get("attacker") in self.tiers else 0
         results = {}
         for name in CHECKS:
@@ -220,6 +275,7 @@ class Model:
             if res == "holds":
                 for q in ch["requires"]:
                     conds.append(q)
+                    required.append(q)
                     if self.override.get(q) is False:
                         res = "fails"
                         reasons.append(f"{name}: requires {q} (what-if: false)")
@@ -242,6 +298,7 @@ class Model:
             if res == "fails":
                 if applying:
                     conds += [g["fact"] for g in applying]
+                    blocking += [g["fact"] for g in applying]
                     for g in applying:
                         f = self.records.get(g["fact"]) or {}
                         weak.append(f.get("evidence_level", "asserted"))
@@ -273,7 +330,8 @@ class Model:
             st = "works-if"
         else:
             st = "works"
-        return st, reasons, {"weakest": worst(weak), "conditions": sorted(set(conds)), "checks": results}
+        return st, reasons, {"weakest": worst(weak), "conditions": sorted(set(conds)), "checks": results,
+                             "blocking": blocking, "required": required}
 
     def resolve(self, ref):
         m = CAND_REF.match(ref)
@@ -326,6 +384,8 @@ class Model:
             rows = []
             for vk, entry in cat.items():
                 recs = [v for v in vs if v.get("vector") == vk]
+                if not recs and entry.get("classes") and self.classes.get(key[0]) not in entry["classes"]:
+                    continue                 # this vector only makes sense on other kinds of surface
                 if not recs:
                     rows.append({"key": vk, "status": "not-started", "records": []})
                     continue
@@ -389,14 +449,19 @@ def export(records, cfg, catalog, errors, warnings):
             ref = f"{vid}#{c.get('id')}"
             cs, reasons, extra = m.cand_status[ref]
             cands.append(dict(c, ref=ref, status=cs, reasons=reasons, weakest=extra["weakest"],
+                              **m.profile(ref, c),
                               conditions=extra["conditions"],
                               checks={n: dict(norm_check((c.get("checks") or {}).get(n)), outcome=extra["checks"][n])
                                       for n in CHECKS}))
         vectors[vid] = clean(v) | {"status": st, "reasons": why, "candidates": cands,
                                     "program": vector_program(v, records)}
     goals = []
+    footholds = cfg.get("tiers") if isinstance(cfg.get("tiers"), dict) else {}
     for (s, p, t), g in m.goals.items():
+        tried = any(c["status"] not in ("untested", "unproven") for r in g["vectors"] for v in r["records"]
+                    for c in vectors[v]["candidates"]) or any(vectors[v]["status"] == "n/a" for r in g["vectors"] for v in r["records"])
         goals.append({"key": f"{s}:{p}@{t}", "surface": s, "primitive": p, "attacker": t,
+                      "foothold": footholds.get(t), "gain": GAINS.get(p), "tried": tried,
                       "status": g["status"], "vectors": g["vectors"]})
     programs = defaultdict(lambda: {"platform": None, "surfaces": []})
     for sid, s in records.items():
@@ -407,11 +472,14 @@ def export(records, cfg, catalog, errors, warnings):
         programs[name]["surfaces"].append(sid)
     return {
         "todo": todo(records, m),
-"engagement": cfg.get("engagement"), "tiers": cfg.get("tiers"),
+        "engagement": cfg.get("engagement"), "tiers": footholds,
+        "sides": SIDES, "positions_out": cfg.get("positions_out") or {},
         "catalog": catalog, "statuses": STATUSES, "candidate_statuses": CAND_STATUSES,
         "programs": programs,
         "surfaces": {k: clean(r) for k, r in records.items() if r.get("type") == "surface"},
-        "facts": {k: clean(r) | {"cited": cited[k], "flips": flips[k]} for k, r in facts.items()},
+        "facts": {k: clean(r) | {"cited": cited[k], "flips": flips[k],
+                               "decided_by": DECIDED_BY.get(r.get("controlled_by"), "admin"),
+                               "default": m.on_default(k)} for k, r in facts.items()},
         "vectors": vectors, "goals": goals,
         "errors": errors, "warnings": warnings,
     }
@@ -479,6 +547,24 @@ def review_section(data) -> list[str]:
             c[r["status"]] += 1
         out.append(f"| {g['key']} | **{g['status']}** | {c['found'] + c['found-if']} / "
                    f"{c['open'] + c['disputed']} / {c['closed'] + c['closed-if']} / {c['not-started']} |")
+    kinds = _schema.values("gain")
+    out += ["", "## Starting positions", "",
+            "Goals from each position an attacker can start in: found / tried / listed. *Tried* means at least one case "
+            "has a result. **not asked** means there is no goal at all.", "",
+            "| side | starts as | " + " | ".join(kinds) + " |", "|---" * (len(kinds) + 2) + "|"]
+    for side, feet in SIDES.items():
+        for f in feet:
+            if f in data["positions_out"]:
+                out.append(f"| {side} | {f} | " + f"_out: {data['positions_out'][f]}_ |" + " |" * (len(kinds) - 1))
+                continue
+            cells = []
+            for k in kinds:
+                gs = [g for g in data["goals"] if g["foothold"] == f and g["gain"] == k]
+                found = sum(g["status"] in ("found", "found-if") for g in gs)
+                cells.append(f"{found} / {sum(g['tried'] for g in gs)} / {len(gs)}" if gs else "")
+            if not any(cells):
+                cells[0] = "**not asked**"
+            out.append(f"| {side} | {f} | " + " | ".join(cells) + " |")
     out += ["", "## Preconditions not shown on the map", "",
             "Candidates that hold only if the attacker already has something the map doesn't show.", ""]
     n = 0

@@ -12,6 +12,7 @@
 'use strict';
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
 const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -37,25 +38,38 @@ const PY = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'pyt
 let dirty = editable;           // build once at start when we own the ledger
 
 // ---------------------------------------------------------------- build + load
+const mtimeOf = f => (fs.statSync(f, { throwIfNoEntry: false }) || {}).mtimeMs || 0;
 function build() {
+  const before = mtimeOf(target);
   try {
     execFileSync(PY, [path.join(TOOL, 'ledger.py'), 'build', '--root', ledgerRoot], { stdio: 'pipe' });
   } catch (e) {
-    // exit 1 = schema errors; ledger.json is still written and lists them
-    if (!fs.existsSync(target)) throw new Error(String(e.stderr || e.message));
+    // Exit 1 with a fresh ledger.json means schema errors, which the page lists. No fresh file means the
+    // build itself failed; showing the old one would hide that.
+    if (mtimeOf(target) === before) {
+      throw new Error(`Building ${ledgerRoot} failed, so there is nothing current to show.\n\n${String(e.stderr || e.message).trim()}`);
+    }
   }
   dirty = false;
+}
+function schemaId() {
+  const text = fs.readFileSync(path.join(TOOL, 'schema.yaml'), 'utf8').replace(/\r\n/g, '\n');
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
 }
 function loadLedger() {
   if (editable && (dirty || alwaysRebuild)) build();
   const data = JSON.parse(fs.readFileSync(target, 'utf8'));
+  if (data.schema !== schemaId()) {
+    throw new Error(`${target} was built with a different version of the ledger tool.\n\nRebuild it:  python ledger.py build --root "${ledgerRoot || path.dirname(path.dirname(target))}"\nthen reload this page. If the build reports errors, the records are in an older format.`);
+  }
   data.editable = editable;
   data.user = user;
   data.mtimes = {};
-  if (editable) {
-    for (const rec of [...Object.values(data.vectors), ...Object.values(data.facts), ...Object.values(data.surfaces)]) {
-      if (rec.file) data.mtimes[rec.id] = fs.statSync(path.join(ledgerRoot, rec.file)).mtimeMs;
-    }
+  // read-only too, when the records sit next to the build: the map sorts by them
+  const recordRoot = ledgerRoot || path.dirname(path.dirname(target));
+  for (const rec of [...Object.values(data.vectors), ...Object.values(data.facts), ...Object.values(data.surfaces)]) {
+    const st = rec.file && fs.statSync(path.join(recordRoot, rec.file), { throwIfNoEntry: false });
+    if (st) data.mtimes[rec.id] = st.mtimeMs;
   }
   return data;
 }
@@ -88,7 +102,7 @@ function joinRecord({ nl, fm, body }) {
 const ALLOWED = {
   vector: [['applicable'], ['reason'], ['enumeration'], ['followups'], ['candidates', '*', 'checks'],
     ['candidates', '*', 'followups'], ['candidates', '*', 'title'], ['candidates', '*', 'where']],
-  fact: [['evidence_level'], ['controlled_by'], ['currently'], ['applies_when'], ['followups']],
+  fact: [['evidence_level'], ['controlled_by'], ['currently'], ['on_default_install'], ['applies_when'], ['followups']],
   surface: [['followups']],
 };
 function allowed(type, p) {
@@ -154,7 +168,7 @@ function cfgPaths() {
     const cfg = YAML.parse(fs.readFileSync(path.join(ledgerRoot || path.dirname(path.dirname(target)), 'ledger.yaml'), 'utf8')) || {};
     const base = ledgerRoot || path.dirname(path.dirname(target));
     const p = cfg.paths || {};
-    return [p.docs, p.staging].filter(Boolean).map(x => path.resolve(base, x));
+    return [p.docs, p.staging].flat().filter(Boolean).map(x => path.resolve(base, x));
   } catch { return []; }
 }
 function parseRef(ref) {

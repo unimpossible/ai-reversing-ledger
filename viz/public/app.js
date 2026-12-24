@@ -64,7 +64,7 @@ function build() {
         for (const row of g.vectors) {
           const entry = cat[row.key] || {};
           const rn = add({ id: `R:${g.key}:${row.key}`, type: 'row', label: entry.title || row.key,
-            sub: (entry.cwe || []).join(' '), data: { row, entry, goal: g } }, gn);
+            sub: row.records.join(' '), data: { row, entry, goal: g } }, gn);
           for (const vid of row.records) {
             for (const c of D.vectors[vid].candidates) {
               add({ id: 'C:' + c.ref, type: 'candidate', label: c.title || c.ref, sub: c.ref, data: { c, v: D.vectors[vid] } }, rn);
@@ -76,8 +76,34 @@ function build() {
   }
 }
 
-function sortRoots() {
-  roots.sort((a, b) => rankOf(a) - rankOf(b) || a.label.localeCompare(b.label));
+function sortRoots() { roots.sort(order); }
+
+// ---------------------------------------------------------------- last updated
+// A case uses the newest date recorded on it (checks, follow-ups), since every case in a vector
+// shares one file. Anything undated uses the file's modification time. Parents take the newest
+// time beneath them. Returns [ms, dated]; ms is 0 when nothing is known.
+const newer = (a, b) => (b[0] - a[0] || b[1] - a[1]) > 0 ? b : a;
+function newestDate(...holders) {
+  const days = holders.flatMap(h => [h?.date, h?.added, h?.done_on]).filter(Boolean).map(d => String(d).slice(0, 10)).sort();
+  return days.length ? Date.parse(days.at(-1) + 'T23:59:59.999Z') || 0 : 0;
+}
+function recordUpdated(r) {
+  return [D.mtimes[r.id] || newestDate(r, r.enumeration, ...(r.followups || [])), 0];
+}
+function updated(n) {
+  if (n.updated) return n.updated;
+  let t = [0, 0];
+  if (n.type === 'candidate') {
+    const { c, v } = n.data;
+    const day = newestDate(...Object.values(c.checks), ...(c.followups || []));
+    // a date covers its whole day, but the case can't be newer than its file
+    t = day ? [Math.min(day, D.mtimes[v.id] || day), 1] : recordUpdated(v);
+  } else {
+    if (n.type === 'surface') t = recordUpdated(n.data);
+    if (n.type === 'row') for (const id of n.data.row.records) t = newer(t, recordUpdated(D.vectors[id]));
+    for (const k of n.children) t = newer(t, updated(k));
+  }
+  return (n.updated = t);
 }
 
 function status(n) {
@@ -85,7 +111,7 @@ function status(n) {
     case 'candidate': return candStatus(n.data.c);
     case 'row': return n.data.row.records.length ? best(n.data.row.records.map(id => vecStatus(D.vectors[id]))) : 'not-started';
     case 'goal': return goalStatus(n.data);
-    default: return best(n.children.map(status)) || 'untouched';
+    default: return best(n.children.filter(passes).map(status)) || 'untouched';   // within the filters
   }
 }
 
@@ -122,7 +148,7 @@ function needStatus(ref) {
 
 // ---------------------------------------------------------------- layout + draw
 function nodeH(n) {
-  if (n.type !== 'candidate') return 40;
+  if (n.type !== 'candidate') return n.sub || n.children.length || openFollowups(n) ? 40 : 24;   // one line or two
   const p = Math.min(pills(n.data.c).length, 4);
   return 40 + p * PILL_H + (p ? 4 : 0);
 }
@@ -135,8 +161,87 @@ const RANK = ['found', 'works', 'found-if', 'works-if', 'disputed', 'unproven', 
 const SETTLED = new Set(['closed-if', 'blocked-if', 'closed', 'blocked', 'n/a']);
 const rankOf = n => { const i = RANK.indexOf(status(n)); return i < 0 ? 50 : i; };
 const isSettled = n => SETTLED.has(status(n));
-let hideClosed = false, hideNotStarted = false;
+let hideClosed = false, hideNotStarted = false, sortBy = 'status';
+function order(a, b) {
+  const ua = updated(a), ub = updated(b);
+  return (sortBy === 'recent' && (ub[0] - ua[0] || ub[1] - ua[1])) || rankOf(a) - rankOf(b) || a.label.localeCompare(b.label);
+}
+
+// ---------------------------------------------------------------- filters
+// Three questions, each a dropdown: where does the attacker start, what do they get, and what
+// does the answer depend on. Choices in one are alternatives; the three combine. The first two pick
+// goals, the third picks cases. The values and their meanings come from schema.yaml.
+const LABELS = {
+  foothold: { 'local-user': 'Local user', container: 'Inside a container', 'service-account': 'Service account', admin: 'Host admin',
+    'network-peer': 'Another machine', 'app-visitor': 'Visitor of a monitored app', 'on-path': 'On the path to the cloud',
+    internet: 'Internet, no account', 'credential-holder': 'Stolen agent token', 'tenant-user': 'Tenant user',
+    'tenant-admin': 'Tenant admin', 'other-tenant': 'Another tenant', vendor: 'Vendor or relay' },
+  gain: { escalate: 'Escalate privileges', disclose: 'Read secrets', forge: 'Forge data',
+    'unauth-access': 'Skip authentication', crash: 'Crash' },
+  rests: { none: 'Nothing', product: 'Product facts', os: 'OS defaults', admin: "An admin's setting", finding: 'Another finding' },
+};
+const SIDE_TEXT = { host: 'On the host', network: 'On the network', cloud: 'In the cloud' };
+const REST_HELP = { none: 'no fact or other finding decides these cases', finding: 'needs another goal or case on the map first' };
+const filt = { foothold: new Set(), gain: new Set(), rests: new Set() };
+const filtering = () => Object.values(filt).some(s => s.size);
+const restsOf = c => (c.rests_on.length ? c.rests_on : ['none']);
+const goalPasses = (g, skip) => ['foothold', 'gain'].every(k => k === skip || !filt[k].size || filt[k].has(g[k]));
+function passes(n) {
+  if (!filtering()) return true;
+  switch (n.type) {
+    case 'candidate': return !filt.rests.size || restsOf(n.data.c).some(r => filt.rests.has(r));
+    case 'row': return !filt.rests.size || n.children.some(passes);
+    case 'goal': return goalPasses(n.data) && (!filt.rests.size || n.children.some(passes));
+    default: return n.children.some(passes);
+  }
+}
+const FILTERS = { foothold: ['From', 'anywhere'], gain: ['Gets', 'anything'], rests: ['Depends on', 'anything'] };
+function drawFilters() {
+  const goals = [...nodes.values()].filter(n => n.type === 'goal');
+  const cases = [...nodes.values()].filter(n => n.type === 'candidate' && goalPasses(n.parent.parent.data));
+  const note = name => v => (D.enums[name].notes || {})[v] || v;
+  const countGoals = k => v => {
+    const xs = goals.filter(n => n.data[k] === v && goalPasses(n.data, k) && (!filt.rests.size || n.children.some(passes)));
+    return [xs.length, xs.filter(n => ['found', 'found-if'].includes(status(n))).length];
+  };
+  const countCases = v => {
+    const xs = cases.filter(n => restsOf(n.data.c).includes(v));
+    return [xs.length, xs.filter(n => ['works', 'works-if'].includes(status(n))).length];
+  };
+  const items = (key, values, count, help) => values.map(v => {
+    const [n, found] = count(v);
+    return `<label class="${n ? '' : 'zero'}" title="${esc(`${help(v)}${found ? ` (${found} found)` : ''}`)}"><input type="checkbox" data-f="${key}" data-v="${v}"${filt[key].has(v) ? ' checked' : ''}><span>${esc(LABELS[key][v])}</span><b>${n}</b></label>`;
+  }).join('');
+  const focused = document.activeElement?.dataset?.v;     // redrawing must not lose the keyboard position
+  $('#m-foothold').innerHTML = Object.entries(D.sides).map(([side, feet]) => `<div><h4>${esc(SIDE_TEXT[side])}</h4>` +
+    items('foothold', feet.filter(f => !D.positions_out[f]), countGoals('foothold'), note('foothold')) + '</div>').join('');
+  $('#m-gain').innerHTML = items('gain', D.enums.gain.values, countGoals('gain'), note('gain'));
+  $('#m-rests').innerHTML = items('rests', ['none', ...D.enums.decided_by.values, 'finding'], countCases, v => REST_HELP[v] || note('decided_by')(v));
+  for (const [key, [name, none]] of Object.entries(FILTERS)) {
+    const on = [...filt[key]].map(v => LABELS[key][v]);
+    $('#b-' + key).innerHTML = `<span class="k">${esc(name)}</span> ${esc(on.length ? on[0] + (on.length > 1 ? ` +${on.length - 1}` : '') : none)}`;
+    $('#b-' + key).title = on.length > 1 ? on.join(', ') : '';
+    $('#b-' + key).classList.toggle('on', on.length > 0);
+  }
+  $('#clearf').hidden = !filtering();
+  document.querySelectorAll('.menu [data-f]').forEach(b => b.onchange = () => {
+    filt[b.dataset.f][b.checked ? 'add' : 'delete'](b.dataset.v);
+    refilter();
+  });
+  if (focused) document.querySelector(`.menu:popover-open [data-v="${focused}"]`)?.focus();
+}
+$('#clearf').onclick = () => { Object.values(filt).forEach(s => s.clear()); refilter(); };
+// a menu opens under its button, and stays on screen
+document.querySelectorAll('.menu').forEach(m => m.addEventListener('toggle', e => {
+  if (e.newState !== 'open') return;
+  const r = document.querySelector(`[popovertarget="${m.id}"]`).getBoundingClientRect();
+  m.style.left = `${Math.max(8, Math.min(r.left, innerWidth - m.offsetWidth - 8))}px`;
+  m.style.top = `${r.bottom + 4}px`;
+}));
+function refilter() { drawFilters(); draw(); legend(); }
+
 function keep(n) {
+  if (!passes(n)) return false;
   if (hideNotStarted && n.type === 'row' && !n.data.row.records.length && n.id !== selected) return false;
   if (!hideClosed || !isSettled(n)) return true;
   if (n.id === selected) return true;
@@ -144,7 +249,7 @@ function keep(n) {
 }
 function visibleChildren(n) {
   if (!expanded.has(n.id)) return [];
-  return n.children.filter(keep).sort((a, b) => rankOf(a) - rankOf(b) || a.label.localeCompare(b.label));
+  return n.children.filter(keep).sort(order);
 }
 
 function layout() {
@@ -198,6 +303,15 @@ function draw() {
     drawNode(n, layer, hot, flipped, q);
   };
   roots.filter(keep).forEach(visit);
+  if (!roots.some(keep)) {
+    const t = el('text', { x: 20, y: 40, class: 'none' }, svg);
+    t.textContent = filtering() ? 'Nothing matches these filters. If that surprises you, nobody has asked the question yet.' : 'Everything is hidden.';
+  }
+  $('#expand').textContent = isExpanded() ? 'Collapse' : 'Expand';
+  const hidden = [hideClosed && 'closed', hideNotStarted && 'not started'].filter(Boolean).join(' and ');
+  $('#b-view').classList.toggle('on', !!hidden);
+  $('#b-view').title = hidden ? `Hiding ${hidden}` : '';
+  saveView();
 }
 
 function drawNode(n, layer, hot, flipped, q) {
@@ -211,6 +325,7 @@ function drawNode(n, layer, hot, flipped, q) {
   if (q && !matches(n, q) && !subtreeMatches(n, q)) cls.push('dim');
   const g = el('g', { class: cls.join(' '), transform: `translate(${n.x},${n.y})` }, layer);
   g.addEventListener('click', e => { e.stopPropagation(); clickNode(n); });
+  if (updated(n)[0]) el('title', {}, g).textContent = `updated ${new Date(updated(n)[0]).toLocaleDateString()}`;
   el('rect', { class: 'box', width: n.w, height: n.h, rx: 6 }, g);
   el('rect', { x: 0, y: 0, width: 4, height: n.h, rx: 2, fill: color(st) }, g);
   const room = n.w - 22 - stText(st).length * 6.3;
@@ -221,8 +336,8 @@ function drawNode(n, layer, hot, flipped, q) {
   let caretW = 0;
   if (n.children.length) {
     const c = el('text', { x: n.w - 8, y: 31, 'text-anchor': 'end', class: 'caret' }, g);
-    const closed = n.children.filter(isSettled).length;
-    c.textContent = (expanded.has(n.id) ? '− ' : '+ ') + n.children.length + (closed && hideClosed ? ` (${closed} closed)` : '');
+    const kids = n.children.filter(passes), closed = kids.filter(isSettled).length;
+    c.textContent = (expanded.has(n.id) ? '− ' : '+ ') + kids.length + (closed && hideClosed ? ` (${closed} closed)` : '');
     caretW = c.textContent.length * 6.2 + 8;
   }
   s.textContent = trunc(n.sub, Math.floor((n.w - 20 - (n.type === 'candidate' ? 70 : caretW)) / 6.4));
@@ -276,7 +391,8 @@ function* descCandidates(n) {
   }
 }
 function text(n) {
-  const extra = n.type === 'candidate' ? `${n.data.c.where || ''} ${n.data.v.id}` : n.type === 'surface' ? n.data.id : '';
+  const extra = n.type === 'candidate' ? `${n.data.c.where || ''} ${n.data.v.id}` : n.type === 'surface' ? n.data.id
+    : n.type === 'row' ? (n.data.entry.cwe || []).join(' ') : '';     // findable, though only the panel shows it
   return `${n.label} ${n.sub} ${extra}`.toLowerCase();
 }
 const matches = (n, q) => text(n).includes(q);
@@ -292,6 +408,7 @@ function clickNode(n) {
 function focus(id) {
   const n = nodes.get(id);
   if (!n) return;
+  if (!passes(n)) { Object.values(filt).forEach(s => s.clear()); refilter(); }   // a link must not land on nothing
   reveal(n); selected = id; panel(n); draw(); crumbs(n);
   requestAnimationFrame(() => $('#canvas').scrollTo({ top: n.y - 120, left: Math.max(0, n.x - 300), behavior: 'smooth' }));
 }
@@ -302,14 +419,14 @@ function clickPill(p) {
 function crumbs(n) {
   const parts = [];
   for (let p = n; p; p = p.parent) parts.unshift(p.type === 'goal' ? `${p.label} ${p.sub}` : trunc(p.label, 28));
-  $('#crumbs').textContent = '› ' + parts.join(' › ');
+  $('#crumbs').textContent = parts.map(p => '› ' + p).join(' ');
 }
 
 // ---------------------------------------------------------------- side panel
 const stBadge = s => `<span class="st" style="background:${color(s)}">${esc(stText(s))}</span>`;
 const row = (k, v) => (v === undefined || v === null || v === '' ? '' : `<tr><td class="k">${esc(k)}</td><td>${v}</td></tr>`);
 const jump = (id, label) => `<a class="jump" data-jump="${esc(id)}">${esc(label || id)}</a>`;
-const factLink = fid => `<a class="jump" data-fact="${esc(fid)}">${esc(fid)}</a>`;
+const factLink = fid => `<a class="jump" data-fact="${esc(fid)}">${esc(fid)} ${esc(D.facts[fid]?.title)}</a>`;
 
 let panelFact = null;          // fact shown in the panel, if any (so a refresh can redraw it)
 const canEdit = () => D && D.editable;
@@ -336,12 +453,12 @@ function panel(n) {
     const g = n.data;
     h = `<h2>${esc(g.primitive)} @ ${esc(g.attacker)}</h2>${stBadge(st)} <code>${esc(g.key)}</code>
       <p class="reason">A goal is closed only when every catalog vector below is closed or marked n/a.</p><table>` +
+      row('attacker starts as', esc(LABELS.foothold[g.foothold])) + row('and gets to', esc(LABELS.gain[g.gain]).toLowerCase()) +
       n.children.map(c => row(c.label, `${stBadge(status(c))} <span class="mono">${esc(c.sub)}</span>`)).join('') + '</table>';
   } else if (n.type === 'row') {
     const { row: r, entry, goal } = n.data;
     h = `<h2>${esc(entry.title || r.key)}</h2>${stBadge(st)}<table>` +
-      row('catalog key', `<code>${esc(r.key)}</code>`) + row('CWE', esc((entry.cwe || []).join(', '))) +
-      row('CAPEC', esc((entry.capec || []).join(', '))) + row('ask', esc(entry.ask)) + '</table>';
+      row('catalog key', `<code>${esc(r.key)}</code>`) + row('CWE', esc((entry.cwe || []).join(', ')))  + row('ask', esc(entry.ask)) + '</table>';
     if (!r.records.length) {
       const d = { goal: goal.key, vector: r.key };
       h += `<p class="reason">Not started: no vector record. This keeps the goal open.</p>
@@ -355,7 +472,7 @@ function panel(n) {
       (c.weakest ? ` <span class="badge weak">weakest: ${esc(c.weakest)}</span>` : '') +
       `<div class="actions">${btn('infeasible', 'Not feasible…', d)}${btn('check', 'Edit a check…', d)}${btn('case', 'Edit case…', d)}${btn('followup', 'Follow up…', d)}</div>` +
       followupList(c.ref, c.followups) +
-      `<table>${row('where', c.where ? `<code>${esc(c.where)}</code>` : '')}${row('vector', esc(v.id + ' ' + v.title))}</table>` +
+      `<table>${row('depends on', esc(restsOf(c).map(r => LABELS.rests[r]).join(', ').toLowerCase()))}${row('on a default install', esc(c.default_install))}${row('where', c.where ? `<code>${esc(c.where)}</code>` : '')}${row('vector', esc(v.id + ' ' + v.title))}</table>` +
       (c.reasons.length ? `<h3>Why this status</h3><ul>${c.reasons.map(r => `<li class="reason">${esc(r)}</li>`).join('')}</ul>` : '') +
       `<h3>Checks (all three must hold)</h3><table>` +
       ['reach', 'control', 'effect'].map(k => {
@@ -370,6 +487,7 @@ function panel(n) {
       }).join('') + '</table>' + vectorBlock(v, true);
   }
   P.innerHTML = h;
+  $('#side').hidden = false;
   wire(P);
 }
 
@@ -397,22 +515,45 @@ function vectorBlock(v, short) {
 }
 
 function factPanel(fid) {
+  if (!D.facts[fid]) return toast(`No record for ${fid}`, true);
+  if (panelFact !== fid) $('#panel').scrollTop = 0;
   panelFact = fid;
+  $('#side').hidden = false;
+  const from = nodes.get(selected);
   const f = D.facts[fid], c = f.cited, fl = f.flips;
   const refList = xs => xs.length ? '<ul>' + xs.map(x => `<li>${jump('C:' + x.ref, x.ref)} (${esc(x.check)})${x.why ? ` — ${esc(x.why)}` : ''}</li>`).join('') + '</ul>' : '<div class="reason">none</div>';
-  $('#panel').innerHTML = `<h2>${esc(f.title)}</h2><code>${esc(fid)}</code>` +
+  $('#panel').innerHTML = (from ? `<div class="hint">‹ ${jump(from.id, `Back to ${from.label}`)}</div>` : '') + `<h2>${esc(f.title)}</h2><code>${esc(fid)}</code>` +
     `<div class="actions">${btn('fact', 'Edit fact…', { id: fid })}${btn('followup', 'Follow up…', { id: fid })}${btn('notes', 'Edit notes', { id: fid })}</div>` +
     followupList(fid, f.followups) + `<table>` +
-    ['platform', 'scope', 'program', 'function', 'applies_when', 'evidence_level', 'controlled_by', 'currently', 'observed', 'breaks_if', 'note']
+    ['platform', 'scope', 'program', 'function', 'applies_when', 'evidence_level', 'controlled_by', 'currently', 'on_default_install', 'observed', 'breaks_if', 'note']
       .map(k => row(k, esc(f[k]))).join('') + '</table>' +
     `<h3>Blocks (guard)</h3>${refList(c.guards)}<h3>Required by</h3>${refList(c.requires)}` +
     `<h3>Cited but doesn't apply</h3>${refList(c.not_applying)}` +
-    `<h3>If this is false</h3>${Object.keys(fl.candidates).length ? '<ul>' + Object.entries(fl.candidates).map(([r, [a, b]]) => `<li>${jump('C:' + r, r)} ${stBadge(a)} → ${stBadge(b)}</li>`).join('') + '</ul>' : '<div class="reason">nothing changes</div>'}` +
+    `<h3>If this were ${f.currently === false ? 'true' : 'false'}</h3>${Object.keys(fl.candidates).length ? '<ul>' + Object.entries(fl.candidates).map(([r, [a, b]]) => `<li>${jump('C:' + r, r)} ${stBadge(a)} → ${stBadge(b)}</li>`).join('') + '</ul>' : '<div class="reason">nothing changes</div>'}` +
     mdBlock(f.body);
   wire($('#panel'));
+  saveView();
+}
+
+// Make fact IDs in plain text (status reasons, notes) clickable like the other fact links.
+function linkFacts(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('a, button')) texts.push(walker.currentNode);
+  for (const t of texts) {
+    const parts = t.data.split(/\b(F-[A-Z]\d{3})\b/);
+    if (!parts.some(p => D.facts[p] && p !== panelFact)) continue;
+    t.replaceWith(...parts.map(p => {
+      if (!D.facts[p] || p === panelFact) return p;
+      const a = document.createElement('a');
+      a.className = 'jump'; a.dataset.fact = p; a.title = D.facts[p].title; a.textContent = p;
+      return a;
+    }));
+  }
 }
 
 function wire(root) {
+  linkFacts(root);
   root.querySelectorAll('[data-jump]').forEach(a => a.onclick = () => focus(a.dataset.jump));
   root.querySelectorAll('[data-fact]').forEach(a => a.onclick = () => factPanel(a.dataset.fact));
   root.querySelectorAll('[data-doc]').forEach(a => a.onclick = () => openDoc(a.dataset.doc, a.dataset.vec));
@@ -425,71 +566,106 @@ function wire(root) {
   });
 }
 
-// ---------------------------------------------------------------- environment strip
-function drawFacts() {
-  const box = $('#facts');
-  box.innerHTML = '';
-  const facts = Object.entries(D.facts).sort((a, b) => a[0].localeCompare(b[0]));
-  for (const [fid, f] of facts) {
-    const c = f.cited;
-    const d = document.createElement('div');
-    d.className = 'fact' + (whatIf === fid ? ' off' : '') + (hotFact === fid ? ' hot' : '');
-    const weak = ['inferred', 'asserted', undefined].includes(f.evidence_level);
-    d.innerHTML = `<span class="fid">${esc(fid)}</span> <span class="badge scope">${esc(f.scope || 'unscoped')}${f.program ? ': ' + esc(f.program) : ''}</span>
-      <span class="ft" title="${esc(f.title)}">${esc(f.title)}</span>
-      <span class="meta"><span class="badge${weak ? ' weak' : ''}">${esc(f.evidence_level || 'asserted')}</span><span class="badge${['customer-config', 'product-config'].includes(f.controlled_by) ? ' weak' : ''}">${esc(f.controlled_by || '?')}</span>
-      blocks ${c.guards.length} · needed by ${c.requires.length}${c.not_applying.length ? ` · n/a ${c.not_applying.length}` : ''}${f.currently === false ? ' · <b>false now</b>' : ''}</span>`;
-    d.onmouseenter = () => { hotFact = fid; draw(); };
-    d.onmouseleave = () => { hotFact = null; draw(); };
-    d.onclick = () => toggleWhatIf(fid);
-    d.oncontextmenu = e => { e.preventDefault(); factPanel(fid); };
-    box.appendChild(d);
-  }
+// ---------------------------------------------------------------- facts
+// Three decks, by who decides the fact. Closed, a deck is one button. Clicked, its cards fan out below.
+// On a card: hover to find it on the map, click for its record, flip the switch to ask "what if".
+const DECKS = { product: ['Product', 'Set by the product, so the same on every install of a build'],
+  os: ['OS', 'Operating system defaults, which vary by distribution'], admin: ['Admin', 'Settings someone on site can change'] };
+const openDecks = new Set();
+const isTrue = fid => (D.facts[fid].currently !== false) !== (whatIf === fid);
+function drawFacts(fanning) {
+  const by = {};
+  for (const [fid, f] of Object.entries(D.facts).sort((a, b) => a[0].localeCompare(b[0]))) (by[f.decided_by] ??= []).push(fid);
+  const shown = Object.keys(DECKS).filter(d => by[d]);
+  $('#decks').innerHTML = shown.length ? '<span class="k">Facts</span>' + shown.map(d =>
+    `<button class="deck${openDecks.has(d) ? ' open' : ''}" data-deck="${d}" aria-expanded="${openDecks.has(d)}" title="${esc(DECKS[d][1])}">${DECKS[d][0]} <b>${by[d].length}</b></button>`).join('') : '';
+  $('#decks').querySelectorAll('[data-deck]').forEach(b => b.onclick = () => {
+    const d = b.dataset.deck, open = !openDecks.has(d);
+    openDecks[open ? 'add' : 'delete'](d);
+    drawFacts(open ? d : null); saveView();
+    document.querySelector(`[data-deck="${d}"]`).focus();
+  });
+  const fan = $('#fan'), open = shown.filter(d => openDecks.has(d));
+  fan.hidden = !open.length;
+  fan.innerHTML = open.map(d => `<div class="spread" data-spread="${d}"><h4>${DECKS[d][0]}</h4><div class="cards">${by[d].map(factCard).join('')}</div></div>`).join('');
+  fan.querySelectorAll('.fact').forEach(c => {
+    const fid = c.dataset.id, hot = v => () => { if (hotFact !== v) { hotFact = v; draw(); } };
+    c.onmouseenter = hot(fid); c.onmouseleave = hot(null);
+    c.querySelector('.open').onfocus = hot(fid); c.querySelector('.open').onblur = hot(null);
+    c.querySelector('.open').onclick = () => factPanel(fid);
+    c.querySelector('input').onchange = () => toggleWhatIf(fid);
+  });
+  if (fanning) fanOut(fanning);
+}
+function factCard(fid) {
+  const f = D.facts[fid], c = f.cited, weak = ['inferred', 'asserted', undefined].includes(f.evidence_level);
+  const meta = [c.requires.length && `needed by ${c.requires.length}`, c.guards.length && `blocks ${c.guards.length}`,
+    weak && `<em>${esc(f.evidence_level || 'asserted')}</em>`, f.currently === false && '<em>false now</em>',
+    f.decided_by !== 'product' && f.default !== true && `<em>${f.default === false ? 'not the default' : 'default varies'}</em>`].filter(Boolean).join(' · ');
+  return `<div class="fact${whatIf === fid ? ' off' : ''}" data-id="${esc(fid)}">
+    <button class="open" title="${esc(f.title)}"><span class="ft">${esc(f.title)}</span><span class="meta"><code>${esc(fid)}</code> ${meta}</span></button>
+    <input type="checkbox" role="switch" ${isTrue(fid) ? 'checked' : ''} aria-label="${esc(fid)} is true" title="What if this were ${isTrue(fid) ? 'false' : 'true'}?"></div>`;
+}
+// Cards travel from their deck to their place, one after another.
+function fanOut(deck) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const from = document.querySelector(`[data-deck="${deck}"]`).getBoundingClientRect();
+  document.querySelectorAll(`[data-spread="${deck}"] .fact`).forEach((c, i) => {
+    const to = c.getBoundingClientRect();
+    c.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) rotate(${-6 + i * 2}deg) scale(.5)`, opacity: 0 },
+      { transform: 'none', opacity: 1 }], { duration: 260, delay: i * 22, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' });
+  });
 }
 
 function toggleWhatIf(fid) {
   whatIf = whatIf === fid ? null : fid;
   const bar = $('#whatif');
   if (whatIf) {
-    const fl = D.facts[fid].flips;
+    const f = D.facts[fid], fl = f.flips;
     for (const ref of Object.keys(fl.candidates)) { const n = nodes.get('C:' + ref); if (n) reveal(n); }
-    const nc = Object.keys(fl.candidates).length, ng = Object.keys(fl.goals).length;
-    bar.innerHTML = `<b>What if ${esc(fid)} (${esc(D.facts[fid].title)}) is false?</b> ` +
-      (nc ? `${nc} candidate(s) and ${ng} goal(s) change; they're outlined in red.` : 'Nothing on the map changes.') +
-      ` <button id="clearwi">Back to the ledger</button>`;
+    const nc = Object.keys(fl.candidates).length, ng = Object.keys(fl.goals).length, s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    bar.innerHTML = `<b title="${esc(f.title)}">What if ${esc(fid)} were ${isTrue(fid) ? 'true' : 'false'}?</b> ` +
+      (nc ? `${s(nc, 'case')}${ng ? ` and ${s(ng, 'goal')}` : ''} change${nc + ng === 1 ? 's' : ''}, outlined in red.` : 'Nothing changes.') + ' <button id="clearwi">Undo</button>';
     bar.hidden = false;
     $('#clearwi').onclick = () => toggleWhatIf(fid);
     factPanel(fid);
   } else bar.hidden = true;
-  drawFacts(); draw(); totals();
+  drawFacts(); draw(); legend();
 }
 
-// ---------------------------------------------------------------- header
-function totals() {
-  const c = {};
-  for (const g of D.goals) { const s = goalStatus(g); c[s] = (c[s] || 0) + 1; }
-  $('#totals').innerHTML = `<span class="tally">${D.goals.length} goals:</span>` + D.statuses.filter(s => c[s])
-    .map(s => `<span class="tally"><span class="sw" style="background:${color(s)}"></span><b>${c[s]}</b> ${esc(stText(s))}</span>`).join('');
-}
+// ---------------------------------------------------------------- footer: the colours, and how many goals have each
 function legend() {
-  const items = [['found', 'attacker wins'], ['found-if', 'wins if a fact holds'], ['disputed', 'two records disagree'],
-    ['open', 'not decided / not enumerated'], ['closed-if', 'closed only by a fact'], ['closed', 'closed'], ['not-started', 'catalog vector with no record']];
-  $('#legend').innerHTML = items.map(([s, t]) => `<span><span class="sw" style="background:${color(s)}"></span>${esc(stText(s))}: ${t}</span>`).join('') +
-    `<span>R C E = reach, control, effect</span><span>right-click a fact for its record</span>`;
+  const MEANS = { found: 'the attacker wins', 'found-if': 'the attacker wins if a fact holds', disputed: 'two records disagree',
+    open: 'not decided, or not fully enumerated', 'closed-if': 'closed only because of a fact', closed: 'closed', 'n/a': "doesn't apply here" };
+  const goals = D.goals.filter(g => passes(nodes.get('G:' + g.key))), c = {};
+  for (const g of goals) { const s = goalStatus(g); c[s] = (c[s] || 0) + 1; }
+  $('#legend').innerHTML = `<span>${goals.length}${filtering() ? ` of ${D.goals.length}` : ''} goals</span>` + D.statuses.filter(s => s !== 'n/a' || c[s])
+    .map(s => `<span class="${c[s] ? '' : 'zero'}" title="${esc(MEANS[s])}"><i style="background:${color(s)}"></i><b>${c[s] || 0}</b> ${esc(stText(s))}</span>`).join('');
 }
 
+// Is anything visible below the programs' own children?
+function isExpanded() {
+  const open = n => !n || (expanded.has(n.id) && open(n.parent));
+  return [...expanded].some(id => { const n = nodes.get(id); return n && n.parent && passes(n) && open(n); });
+}
+function collapseAll() { expanded.clear(); roots.forEach(r => expanded.add(r.id)); draw(); }
 function expandInteresting() {
   const want = new Set(['found', 'found-if', 'disputed', 'works', 'works-if', 'unproven']);
-  for (const n of nodes.values()) if (n.type === 'candidate' && want.has(status(n))) reveal(n);
+  // with filters on, open everything that's left and isn't closed
+  const shown = n => { for (let p = n; p; p = p.parent) if (!passes(p)) return false; return true; };
+  for (const n of nodes.values()) {
+    if (n.type === 'candidate' && (filtering() ? shown(n) && !isSettled(n) : want.has(status(n)))) reveal(n);
+  }
   draw();
 }
 
 // ---------------------------------------------------------------- load
 async function load() {
   const r = await fetch('/api/ledger', { cache: 'no-store' });
-  if (!r.ok) { document.body.innerHTML = `<pre>${esc(await r.text())}</pre>`; return; }
-  refresh(await r.json());
+  if (!r.ok) return showFailure(await r.text());
+  try { refresh(await r.json()); } catch (e) { console.error(e); showFailure(`The map couldn't be drawn: ${e.message}\n\nRestart the viewer and rebuild the ledger. If it still fails, this is a bug in viz/.\n\n${e.stack}`); }
 }
+function showFailure(text) { document.body.innerHTML = `<pre class="failure">${esc(text)}</pre>`; }
 
 // Redraw from a new ledger.json, keeping what's expanded, selected and switched off.
 function refresh(data) {
@@ -498,10 +674,12 @@ function refresh(data) {
   $('#eng').textContent = D.engagement || 'ledger';
   document.title = `${D.engagement || 'ledger'} · map`;
   build(); sortRoots();
-  if (!expanded.size) roots.forEach(r => expanded.add(r.id));
-  totals(); legend(); drawFacts(); draw(); todoCount();
+  if (!viewLoaded) loadView();
+  if (!expanded.size && !query) roots.forEach(r => expanded.add(r.id));
+  drawFilters(); legend(); drawFacts(); draw(); todoCount();
   if (panelFact && D.facts[panelFact]) factPanel(panelFact);
   else if (selected && nodes.get(selected)) panel(nodes.get(selected));
+  if (nodes.get(selected)) crumbs(nodes.get(selected));
   const errs = $('#errors');
   if (D.errors && D.errors.length) {
     errs.hidden = false;
@@ -509,15 +687,80 @@ function refresh(data) {
   } else errs.hidden = true;
 }
 
+// A search opens only the branches that lead to a match. Clearing it puts back what was open before,
+// plus the path to whatever was selected meanwhile.
+let beforeSearch = null;
 $('#q').oninput = e => {
+  const was = query;
   query = e.target.value.trim();
-  if (query) for (const n of nodes.values()) if (matches(n, query.toLowerCase())) reveal(n);
+  if (query === was) return;
+  if (!was) beforeSearch = [...expanded];
+  expanded.clear();
+  if (query) {
+    for (const n of nodes.values()) if (matches(n, query.toLowerCase())) reveal(n);
+  } else {
+    beforeSearch.forEach(id => expanded.add(id));
+    if (nodes.get(selected)) reveal(nodes.get(selected));
+  }
   draw();
 };
-$('#expand').onclick = expandInteresting;
-$('#collapse').onclick = () => { expanded.clear(); roots.forEach(r => expanded.add(r.id)); draw(); };
+$('#expand').onclick = () => (isExpanded() ? collapseAll() : expandInteresting());
+document.querySelectorAll('[name=sort]').forEach(r => r.onchange = () => { sortBy = r.value; sortRoots(); draw(); });
 $('#reload').onclick = load;
 $('#hideclosed').onchange = e => { hideClosed = e.target.checked; draw(); };
 $('#hidens').onchange = e => { hideNotStarted = e.target.checked; draw(); };
-svg.addEventListener('click', () => { selected = null; draw(); });
+$('#canvas').addEventListener('scroll', () => saveView());
+
+function closePanel() { panelFact = null; selected = null; $('#side').hidden = true; crumbs(null); draw(); }
+$('#closepanel').onclick = closePanel;
+svg.addEventListener('click', closePanel);
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open], :popover-open') || e.target.closest('input, textarea')) return;
+  if (!$('#side').hidden) closePanel();
+});
+
+// ---------------------------------------------------------------- the last view, kept in a cookie per engagement
+// Filters, sort, what's hidden, open decks, open branches, the record in the panel and the scroll position.
+// Not kept: the search text and a what-if, so the map never opens showing something that isn't in the ledger.
+let viewLoaded = false, viewTimer = 0;
+const viewCookie = () => 'view_' + String(D.engagement || 'ledger').replace(/[^\w-]/g, '_');
+// five characters per open branch: a hash of its id
+const short = id => { let h = 2166136261; for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return ((h >>> 0) % 36 ** 5).toString(36).padStart(5, '0'); };
+const depthOf = n => (n.parent ? 1 + depthOf(n.parent) : 0);
+// Every request to 127.0.0.1 carries these, and servers refuse large headers, so a cookie stays under about 2 KB.
+// Past that the deepest branches are the ones forgotten.
+const MAX_BRANCHES = 320;
+function saveView() {
+  if (!viewLoaded) return;
+  clearTimeout(viewTimer);
+  viewTimer = setTimeout(writeView, 250);
+}
+function writeView() {
+  const cv = $('#canvas');
+  const open = (query ? beforeSearch : [...expanded]).map(id => nodes.get(id)).filter(n => n && n.children.length)
+    .sort((a, b) => depthOf(a) - depthOf(b)).slice(0, MAX_BRANCHES);
+  const v = { f: [...filt.foothold], g: [...filt.gain], r: [...filt.rests], s: sortBy, c: +hideClosed, n: +hideNotStarted, d: [...openDecks],
+    sel: selected, pf: panelFact, at: [Math.round(cv.scrollLeft), Math.round(cv.scrollTop)], x: open.map(n => short(n.id)).join('') };
+  document.cookie = `${viewCookie()}=${encodeURIComponent(JSON.stringify(v))}; path=/; max-age=31536000; samesite=strict`;
+}
+addEventListener('pagehide', () => { if (viewLoaded) writeView(); });
+function loadView() {
+  viewLoaded = true;
+  let v = {};
+  try { v = JSON.parse(decodeURIComponent(document.cookie.split('; ').find(c => c.startsWith(viewCookie() + '='))?.split('=')[1] || '{}')) || {}; } catch { /* start fresh */ }
+  const known = (xs, ok) => (Array.isArray(xs) ? xs : []).filter(x => ok.includes(x));
+  known(v.f, D.enums.foothold.values).forEach(x => filt.foothold.add(x));
+  known(v.g, D.enums.gain.values).forEach(x => filt.gain.add(x));
+  known(v.r, Object.keys(LABELS.rests)).forEach(x => filt.rests.add(x));
+  known(v.d, Object.keys(DECKS)).forEach(x => openDecks.add(x));
+  if (v.s === 'recent') sortBy = 'recent';
+  hideClosed = !!v.c; hideNotStarted = !!v.n;
+  document.querySelector(`[name=sort][value=${sortBy}]`).checked = true;
+  $('#hideclosed').checked = hideClosed; $('#hidens').checked = hideNotStarted;
+  sortRoots();
+  if (typeof v.x === 'string') { const open = new Set(v.x.match(/.{5}/g)); for (const id of nodes.keys()) if (open.has(short(id))) expanded.add(id); }
+  if (nodes.has(v.sel)) selected = v.sel;
+  if (D.facts[v.pf]) panelFact = v.pf;
+  if (Array.isArray(v.at)) requestAnimationFrame(() => $('#canvas').scrollTo(+v.at[0] || 0, +v.at[1] || 0));
+}
 load();

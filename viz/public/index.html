@@ -13,29 +13,44 @@
 <body>
 <header>
   <div class="title"><b id="eng">ledger</b> <span id="crumbs"></span></div>
-  <div id="totals"></div>
-  <div class="tools">
-    <input id="q" type="search" placeholder="Find (id, title, function)">
-    <label class="toggle"><input id="hideclosed" type="checkbox"> Hide closed</label>
-    <label class="toggle"><input id="hidens" type="checkbox"> Hide not started</label>
-    <button id="expand">Expand found/open</button>
-    <button id="collapse">Collapse</button>
-    <button id="todobtn">To-do</button>
-    <button id="reload" title="Reload ledger.json">Reload</button>
-  </div>
+  <input id="q" type="search" placeholder="Find" aria-label="Find by id, title or function" title="Id, title or function">
+  <button id="posbtn" title="Every place an attacker can start, and what has been tried from it">Positions</button>
+  <button class="dd" id="b-saved" popovertarget="m-saved"></button>
+  <button id="todobtn">To-do</button>
+  <button id="reload" class="icon" title="Reload the ledger" aria-label="Reload the ledger">↻</button>
 </header>
-<section id="env">
-  <div class="env-head">
-    <b>Environment</b>
-    <span class="hint">Facts about the target that checks rest on. Hover to find them on the map; click to ask
-      "what if this is false?"; right-click for the record.</span>
-  </div>
-  <div id="facts"></div>
-</section>
+<nav id="bar" aria-label="View">
+  <button class="dd" id="b-foothold" popovertarget="m-foothold"></button>
+  <button class="dd" id="b-gain" popovertarget="m-gain"></button>
+  <button class="dd" id="b-rests" popovertarget="m-rests"></button>
+  <button id="clearf" class="quiet" hidden>Clear</button>
+  <span class="sep"></span>
+  <button class="dd" id="b-view" popovertarget="m-view">View</button>
+  <button id="expand">Expand</button>
+  <div id="decks" role="group" aria-label="Facts"></div>
+</nav>
+<div id="m-foothold" class="menu cols" popover></div>
+<div id="m-gain" class="menu" popover></div>
+<div id="m-rests" class="menu" popover></div>
+<div id="m-view" class="menu" popover>
+  <h4>Sort</h4>
+  <label><input type="radio" name="sort" value="status"><span>By status</span></label>
+  <label><input type="radio" name="sort" value="recent"><span>Recently updated</span></label>
+  <h4>Hide</h4>
+  <label><input type="checkbox" id="hideclosed"><span>Closed</span></label>
+  <label><input type="checkbox" id="hidens"><span>Not started</span></label>
+</div>
+<div id="m-saved" class="menu" popover></div>
+<section id="fan" aria-label="Fact cards" hidden></section>
 <div id="whatif" hidden></div>
 <main>
   <div id="canvas"><svg id="map"></svg></div>
-  <aside id="panel"><div class="empty">Click a node to see its record.</div></aside>
+  <aside id="side" hidden>
+    <div id="grip" role="separator" aria-orientation="vertical" aria-label="Resize details" aria-controls="side" tabindex="0" title="Drag to resize, double-click to reset"></div>
+    <button id="heart" class="icon" hidden></button>
+    <button id="closepanel" class="icon" title="Close (Esc)" aria-label="Close details">×</button>
+    <div id="panel"></div>
+  </aside>
 </main>
 <footer id="legend"></footer>
 <div id="errors" hidden></div>
@@ -72,6 +87,14 @@
     </div>
   </div>
   <div id="todolist"></div>
+</dialog>
+
+<dialog id="posdlg" class="wide">
+  <div class="dochead">
+    <div><b>Starting positions</b> <span id="possum" class="hint"></span></div>
+    <div class="docnav"><button id="posclose">Close</button></div>
+  </div>
+  <div id="poslist"></div>
 </dialog>
 
 <script src="/vendor/marked.js"></script>

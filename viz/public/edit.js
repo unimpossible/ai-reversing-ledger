@@ -197,7 +197,7 @@ function effectText(res, lev, fact) {
   if (!lev) return 'Pick the evidence level: it decides whether this closes the case.';
   if (res === 'fails') {
     if (lev === 'asserted') return '<b>Recorded, but the case stays open.</b> Asserted evidence decides nothing, so this counts as untested. Pick the level you can back, or cite a fact. (Use a follow-up if you just want to park it.)';
-    if (fact) return `<b>blocked if ${esc(fact)}</b>: closed while that fact holds. It sinks and greys out, and switching the fact off in Environment reopens it.`;
+    if (fact) return `<b>blocked if ${esc(fact)}</b>: closed while that fact holds. It sinks and greys out, and flipping the fact's switch reopens it.`;
     if (lev === 'inferred') return '<b>blocked if</b>: closed, but marked as resting on inference.';
     return '<b>blocked</b>: the case is closed. It sinks and greys out. Its vector closes only if its enumeration is also complete.';
   }
@@ -252,6 +252,7 @@ function factDialog(id) {
     html: `<label class="f">Evidence</label><select id="fe">${options(enumOptions('evidence_level'), f.evidence_level)}</select>
       <label class="f">Who controls it</label><select id="fc">${options(enumOptions('controlled_by'), f.controlled_by)}</select>
       <label class="f">True on the current build / host?</label><select id="fn">${options(enumOptions('currently'), String(f.currently ?? 'unknown'))}</select>
+      <label class="f">True on a default install?</label><select id="fd">${options(enumOptions('on_default_install'), String(f.on_default_install ?? 'unknown'))}</select>
       <label class="f">Only protects when (applies_when)</label><input type="text" id="fa" value="${esc(f.applies_when || '')}">`,
     onSave: b => {
       const cur = val(b, '#fn');
@@ -259,6 +260,7 @@ function factDialog(id) {
         { op: 'set', path: ['evidence_level'], value: val(b, '#fe') },
         { op: 'set', path: ['controlled_by'], value: val(b, '#fc') },
         { op: 'set', path: ['currently'], value: cur === 'unknown' ? 'unknown' : cur === 'true' },
+        { op: 'set', path: ['on_default_install'], value: { true: true, false: false }[val(b, '#fd')] ?? 'unknown' },
       ];
       const aw = val(b, '#fa').trim();
       ops.push(aw ? { op: 'set', path: ['applies_when'], value: aw } : { op: 'delete', path: ['applies_when'] });
@@ -303,7 +305,8 @@ function openFollowups(n) {
 function todoCount() {
   const open = (D.todo || []).filter(t => !t.done);
   const next = open.filter(t => t.next).length;
-  $('#todobtn').textContent = open.length ? `To-do · ${next} next / ${open.length}` : 'To-do';
+  $('#todobtn').innerHTML = `To-do${open.length ? ` <b>${open.length}</b>` : ''}`;
+  $('#todobtn').title = open.length ? `${open.length} open, ${next} marked next` : 'Nothing to do';
 }
 function drawTodo() {
   const items = D.todo || [];
@@ -447,3 +450,37 @@ $('#doc').addEventListener('click', e => {
   for (const part of href.split('#')[0].split('/')) { if (part === '..') base.pop(); else if (part && part !== '.') base.push(part); }
   openDoc(base.join('/') + (href.includes('#') ? '#' + decodeURIComponent(href.split('#')[1]) : ''));
 });
+
+// ---------------------------------------------------------------- starting positions × what they get
+function drawPositions() {
+  const gains = D.enums.gain.values, notes = D.enums.foothold.notes;
+  let gaps = 0;
+  const cell = (f, g) => {
+    const xs = D.goals.filter(x => x.foothold === f && x.gain === g);
+    if (!xs.length) return '<td class="zero">·</td>';
+    const st = best(xs.map(x => x.status)), tried = xs.filter(x => x.tried).length;
+    const found = xs.filter(x => ['found', 'found-if'].includes(x.status)).length;
+    const text = !tried ? `${xs.length} listed, none tried` : `${found ? `${found} found, ` : ''}${tried} of ${xs.length} tried`;
+    return `<td><button data-pos="${esc(f)}" data-gain="${esc(g)}" class="${tried ? '' : 'untried'}" style="--c:${color(st)}">${esc(text)}</button></td>`;
+  };
+  const rows = Object.entries(D.sides).map(([side, feet]) => `<tr class="side"><th colspan="${gains.length + 1}">${esc(SIDE_TEXT[side])}</th></tr>` +
+    feet.map(f => {
+      const out = D.positions_out[f], any = D.goals.some(x => x.foothold === f), tried = D.goals.some(x => x.foothold === f && x.tried);
+      if (!out && !tried) gaps++;
+      const head = `<th><b>${esc(LABELS.foothold[f])}</b><div class="hint">${esc(notes[f])}</div></th>`;
+      if (out) return `<tr>${head}<td colspan="${gains.length}" class="hint">Out: ${esc(out)}</td></tr>`;
+      if (!any) return `<tr>${head}<td colspan="${gains.length}" class="notasked">Nobody has asked</td></tr>`;
+      return `<tr>${head}${gains.map(g => cell(f, g)).join('')}</tr>`;
+    }).join('')).join('');
+  $('#possum').textContent = gaps ? `${gaps} with nothing tried yet` : 'every one has been tried or ruled out';
+  $('#poslist').innerHTML = `<p class="hint">Each row is a place an attacker can start; each column is what they get. Click a cell to see it on the map.
+    "Tried" means at least one case has a result, not that the position is finished.</p>
+    <table><tr><th></th>${gains.map(g => `<th>${esc(LABELS.gain[g])}</th>`).join('')}</tr>${rows}</table>`;
+  $('#poslist').querySelectorAll('[data-pos]').forEach(b => b.onclick = () => {
+    Object.values(filt).forEach(x => x.clear());
+    filt.foothold.add(b.dataset.pos); filt.gain.add(b.dataset.gain);
+    $('#posdlg').close(); refilter(); if (!isExpanded()) expandInteresting();
+  });
+}
+$('#posbtn').onclick = () => { drawPositions(); $('#posdlg').showModal(); };
+$('#posclose').onclick = () => $('#posdlg').close();

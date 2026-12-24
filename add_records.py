@@ -134,13 +134,13 @@ def run(root: Path, decisions: Path, catalog: dict, records: dict, author: str =
         print(f"nothing written ({len(errors)} errors)")
         return 1
 
+    import attack_tree
     import schema
     checker = schema.Validator(schema.resolved(dict(cfg or {}, tiers=(cfg or {}).get("tiers") or
-                                                      ["unpriv", "container-user", "service-user", "admin", "cluster"]),
-                                               catalog))
+                                                      attack_tree.DEFAULT_TIERS), catalog))
     today = datetime.date.today().isoformat()
     order = {"F": ["id", "type", "title", "platform", "scope", "program", "function", "applies_when",
-                   "evidence_level", "controlled_by", "currently", "observed", "breaks_if"],
+                   "evidence_level", "controlled_by", "currently", "on_default_install", "observed", "breaks_if"],
              "S": ["id", "type", "title", "platform", "class", "sweep_class", "program", "consumer",
                    "consumer_priv", "access", "discovered_by"],
              "V": ["id", "type", "title", "platform", "surface", "primitive", "vector", "attacker", "program",

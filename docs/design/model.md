@@ -27,7 +27,7 @@ is a narrow, checkable fact, record facts at the leaves, and **derive** the rest
 Service        process that holds privilege          "agent daemon (svc user + caps)"
  └ Surface     entry point an attacker touches       "spool dir (1777 root:root)"
     └ Goal     surface × primitive × tier            "file write as root, from unpriv"
-       └ Vector   one way the goal could be met      "link following (CWE-59)"
+       └ Vector   one way the goal could be met      "link following"
           └ Candidate  one enumerated concrete case  "fopen(spool/<pid>.tmp) @ acmed-1a2b3c:FUN_00403c10"
              └ Check    reach · control · effect     "effect: O_CREAT without O_NOFOLLOW; blocked if A-L001"
 ```
@@ -107,15 +107,15 @@ computed rather than asserted. Partial progress shows as counts: `open · 3/5 ve
 
 ## Vector catalog: file-write (draft)
 
-Vectors carry CWE / CAPEC IDs so they have shared names outside this tool. Each one says what to
-enumerate, which produces the candidates.
+Each vector says what to enumerate, which produces the candidates. Its CWE IDs are for writing up a finding
+at the end; nothing in the ledger is decided by them.
 
-| Vector | IDs | Enumerate (candidates) | Usually decided by |
+| Vector | CWE | Enumerate (candidates) | Usually decided by |
 |---|---|---|---|
 | **Write sinks with attacker-influenced path** | CWE-73 | every call site of a write-capable API in the consumer: `open/openat/openat2/creat/fopen/freopen`, C++ `ofstream`, `rename*`, `link*`, `symlink*`, `mkdir*`, `truncate`, `unlink*`; Windows `CreateFileW` (write access), `MoveFileExW`, `CopyFileW`, `ReplaceFileW`, `SetFileInformationByHandle` (rename / disposition), `CreateHardLinkW`, `CreateDirectoryW`, `DeleteFileW` | **control**: is the path built from attacker data? |
-| **Path traversal in constructed paths** | CWE-22/23, CAPEC-126 | every site that joins a base dir with external data (IPC field, config value, archive member name: zip slip) before a file op | **control** + the containment check |
-| **Link following on predictable paths** | CWE-59 (61 symlink, 62 hard link, 64/65 Windows), CAPEC-132 | every privileged create/open/chown/chmod under a directory the attacker can write (1777, Everyone:AD, …) | **effect**: O_NOFOLLOW / O_EXCL / reparse checks, `protected_*` sysctls |
-| **Check-then-use race** | CWE-367, CAPEC-29 / 27 | stat/access/validate → open pairs on the same path; create-then-restrict-permissions sequences | **effect**: window size, whether the path is re-resolved |
+| **Path traversal in constructed paths** | CWE-22/23 | every site that joins a base dir with external data (IPC field, config value, archive member name: zip slip) before a file op | **control** + the containment check |
+| **Link following on predictable paths** | CWE-59 (61 symlink, 62 hard link, 64/65 Windows) | every privileged create/open/chown/chmod under a directory the attacker can write (1777, Everyone:AD, …) | **effect**: O_NOFOLLOW / O_EXCL / reparse checks, `protected_*` sysctls |
+| **Check-then-use race** | CWE-367 | stat/access/validate → open pairs on the same path; create-then-restrict-permissions sequences | **effect**: window size, whether the path is re-resolved |
 | **Insecure temporary file** | CWE-377 / 379 | privileged temp-file creation (names, directory, flags) | **control** (predictable name) + **effect** |
 | **Weak permissions on what it creates** | CWE-732 | modes / ACLs / umask on files and dirs the privileged process creates | **effect**: resulting mode vs attacker tier |
 | **Indirect: attacker-set config or request names the target** | CWE-15 | config keys, request fields or planted files the privileged process reads that name a path or action | **reach** (can the attacker write that input?) + **control** |
@@ -164,7 +164,7 @@ reach_tier: root
 id: V-L011
 type: vector
 goal: G-L004
-catalog: file-write/link-following      # CWE-59
+catalog: file-write/link-following
 enumeration:
   method: "pyghidra-mcp xrefs to open/openat/fopen/creat/chown/chmod; kept sites whose path is under spool/"
   program: acmed-1a2b3c
@@ -221,7 +221,7 @@ the sysctl only covers links in sticky world-writable directories.
 
 Provisional; revisit after the next real engagement.
 
-1. **Names:** goal / vector / candidate / check, with CWE and CAPEC IDs on vectors. Facts stay in
+1. **Names:** goal / vector / candidate / check, with CWE IDs in the vector catalog. Facts stay in
    `assumptions/` with `type: assumption` so v0.2 ledgers keep loading.
 2. **Tiers:** a goal per tier (`attacker:` on the vector). A dtuser→root tail is its own goal; at the
    unpriv goal, the candidate carries `needs: tier:dtuser` and shows as blocked there.
@@ -243,7 +243,6 @@ The structure is standard attack-tree work. The completeness rule borrows from a
   2014): defence nodes at any level, here guards on checks. Their ADTool does bottom-up evaluation.
 - Moore, Ellison & Linger, "Attack Modeling for Information Security and Survivability", SEI
   CMU/SEI-2001-TN-001: reusable attack patterns as subtrees, the idea behind the vector catalog.
-  CAPEC's meta / standard / detailed patterns follow the same line.
 - Templeton & Levitt, "A Requires/Provides Model for Computer Attacks", NSPW 2000, and Ou,
   Govindavajhala & Appel, "MulVAL", USENIX Security 2005: a step's preconditions must be satisfied
   by observed facts or by another step's results. That is the `needs` rule.

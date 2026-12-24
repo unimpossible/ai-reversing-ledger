@@ -26,12 +26,56 @@ definitions:
   primitive:
     description: What the attacker gets. A goal is surface × primitive × attacker tier.
     enum: [file-write, file-read, perm-change, code-exec, mem-safety, integrity, control, dos]
+    # What reaching each primitive is worth to the attacker; every primitive has exactly one.
+    gains:
+      code-exec: escalate
+      file-write: escalate
+      perm-change: escalate
+      mem-safety: escalate
+      file-read: disclose
+      integrity: forge
+      control: unauth-access
+      dos: crash
+  gain:
+    description: Kind of finding, computed from the goal's primitive. The map filters on it.
+    enum: [escalate, disclose, forge, unauth-access, crash]
+    enumDescriptions:
+      escalate: "privilege escalation: run code, write, or corrupt memory as something more privileged"
+      disclose: read what the attacker shouldn't
+      forge: feed false data into something that trusts it
+      unauth-access: use an interface that should have checked who is calling
+      crash: stop or exhaust a component
   tier:
     description: >-
-      Attacker tier, from `tiers:` in ledger.yaml (lowest privilege first). Default
-      unpriv, container-user, service-user, admin, cluster.
+      Attacker tier: a name from `tiers:` in ledger.yaml, lowest privilege first. Each name maps to
+      a foothold there.
     type: string
     pattern: '^[a-z][a-z0-9-]*$'
+  foothold:
+    description: >-
+      Every position an attacker can start from. Each tier in ledger.yaml maps to one. A position with no
+      tier and no reason under `positions_out` is reported, so none is skipped silently.
+    enum: [local-user, container, service-account, admin, network-peer, app-visitor, on-path,
+           internet, credential-holder, tenant-user, tenant-admin, other-tenant, vendor]
+    enumDescriptions:
+      local-user: an ordinary account on the host
+      container: code already running inside a container on the host
+      service-account: the product's own service account on the host
+      admin: root, Administrator, or equivalent on the host
+      network-peer: another machine that can send packets to the host; no account
+      app-visitor: someone using an app the product instruments, so their requests pass through its hooks; no account on the host
+      on-path: someone between the product and its cloud (network, proxy, DNS)
+      internet: anyone, against the cloud's public endpoints; no account
+      credential-holder: someone who has the product's own token or key, but no host
+      tenant-user: an ordinary login in the customer's cloud tenant
+      tenant-admin: someone who configures the customer's cloud tenant
+      other-tenant: a customer of the same cloud, from a different tenant
+      vendor: the vendor's cloud, update service or relay, acting maliciously or compromised
+    # Where each position sits; the map groups them by this.
+    sides:
+      host: [local-user, container, service-account, admin]
+      network: [network-peer, app-visitor, on-path]
+      cloud: [internet, credential-holder, tenant-user, tenant-admin, other-tenant, vendor]
   record_status:
     description: Review state of a record (who has looked at it), separate from what it shows.
     enum: [draft, proposed, verified, reopened, superseded]
@@ -63,6 +107,24 @@ definitions:
   controlled_by:
     description: Who can change the fact. Anything not `vendor` or `build` may differ on a customer's machine.
     enum: [vendor, build, os-default, product-config, customer-config]
+    enumDescriptions:
+      vendor: fixed in the product's code or signing
+      build: differs between builds of the product
+      os-default: the operating system's default; an admin rarely changes it
+      product-config: a product setting an admin can change
+      customer-config: the customer's own choice (container runtime, hardening, layout)
+    # Who decides it, computed. The map groups and filters facts by this.
+    decided_by: {vendor: product, build: product, os-default: os, product-config: admin, customer-config: admin}
+  decided_by:
+    description: Who decides whether a fact holds, computed from controlled_by.
+    enum: [product, os, admin]
+    enumDescriptions:
+      product: built into the product, so the same on every install of that build
+      os: the operating system's default, so it varies by distribution or version
+      admin: a setting someone on site can change
+  on_default_install:
+    description: Is the fact true on a default install, before anyone changes a setting?
+    enum: [true, false, unknown]
   applies:
     description: Whether a cited guard covers this candidate.
     enum: ["yes", "no", unknown]
@@ -72,7 +134,13 @@ definitions:
   surface_class:
     description: Kind of thing the attacker touches.
     enum: [socket, port, pipe, shm, writable-dir, writable-file, exec-binary, parsed-input, crash-handler,
-           kernel-device, mount, registry, service, ipc-other]
+           kernel-device, mount, registry, service, ipc-other,
+           outbound-channel, update-channel, pushed-config, cloud-endpoint]
+    enumDescriptions:
+      outbound-channel: a connection the product opens, such as agent to cloud
+      update-channel: how new versions or content reach the host
+      pushed-config: settings, commands or code the cloud sends down to the host
+      cloud-endpoint: an API or console in the cloud, or a relay in front of it
   sweep_class:
     description: The enumeration that finds surfaces of this kind (commands in docs/sweep-classes.md).
     enum: [file-caps, setuid-setgid, process-caps, world-writable-in-tree, paths-outside-tree,
@@ -81,7 +149,9 @@ definitions:
            dbus, netlink, core-pattern, ld-so-preload, init-systemd-cron, ebpf-progs, container-injection-mounts,
            exec-classification-inputs, config-dir-perms, sdk-endpoint, fs-acl-programdata, fs-acl-programfiles,
            service-config, named-pipes-by-name, tcp-udp-listeners, alpc-ports, named-sections-object-manager,
-           device-objects, registry-acl, scheduled-tasks, com-servers, dll-search-order, wer-crash-handlers]
+           device-objects, registry-acl, scheduled-tasks, com-servers, dll-search-order, wer-crash-handlers,
+           captured-traffic, tailed-log-files, plugin-interpreters,
+           outbound-connections, pushed-commands, in-process-request-hooks, cloud-endpoints]
 
   # ------------------------------------------------------------ references and small types
   date:
@@ -116,6 +186,17 @@ definitions:
   text:
     type: string
 
+  source_entry:
+    title: Entry in sources.yaml
+    description: >-
+      Accounts for a note or script that no record cites by name. Keys in ledger/sources.yaml are paths
+      from the engagement folder (globs allowed). Say which records cover it, or why nothing does.
+    type: object
+    additionalProperties: false
+    anyOf: [{required: [records]}, {required: [note]}]
+    properties:
+      records: {type: array, minItems: 1, items: {type: string, pattern: '^(V|F|S|SW)-[LWMAIX]\d{3}$'}}
+      note: {type: string, minLength: 3}
   followup:
     description: Work left for the next person. `build/TODO.md` collects them.
     type: object
@@ -269,6 +350,7 @@ definitions:
       evidence_level: {$ref: '#/definitions/evidence_level'}
       controlled_by: {$ref: '#/definitions/controlled_by'}
       currently: {$ref: '#/definitions/currently'}
+      on_default_install: {$ref: '#/definitions/on_default_install'}
       observed: {type: string, description: where and when it was seen}
       breaks_if: {type: string, description: what would make it false}
       note: {type: string}

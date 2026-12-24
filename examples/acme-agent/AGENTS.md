@@ -8,7 +8,7 @@ results down, so the next agent can trust your conclusions without redoing your 
 
 <!-- Fill in. Keep it to facts an agent needs on day one; no secrets in this file. -->
 - **Target:** <product, components, builds under test>
-- **Boundary that counts:** <e.g. unprivileged local user → root / SYSTEM>; attacker tiers: unpriv, svc-user, admin
+- **Boundary that counts:** <e.g. unprivileged local user → root / SYSTEM>; attacker tiers: network, unpriv, svc-user, admin
 - **Test hosts and accounts:** <VMs, which account is the attacker tier, how to get a shell>
 - **Out of scope:** <program rules, things not to touch>
 - **Tooling:** <decompiler / MCP servers, where binaries are loaded and under which program names>
@@ -80,6 +80,14 @@ query over goals (surface × primitive × attacker tier):
   A host setting isn't a property of a binary: `fs.protected_symlinks` only covers links in sticky
   world-writable dirs, so check the directory every time.
 - **A guard scoped to one program can't close a candidate in another.** Record it for each.
+- **Say where the attacker starts, precisely.** Tiers map to footholds in `ledger.yaml`. Root in a
+  container, another user in it, and an account on the host are different attackers. If a position is
+  missing, add a tier. Don't stretch one that's there.
+- **Work through every starting position**, not only the machine in front of you: the network, visitors of
+  apps the product hooks, the path to its cloud, a stolen product token, tenant users and admins, the vendor.
+  "Starting positions" in REVIEW.md shows the ones nobody has tried. "Not first-line" is a priority, not a
+  reason to leave one off the map.
+- **For a setting, record `on_default_install`** as well as who controls it.
 - **Attacker preconditions go in `needs:`** as `tier:X`, a goal (`S-L005:file-write@unpriv`) or a
   candidate (`V-L010#c1`). Never assume credentials, group membership or another bug in prose. If
   it isn't on the map, add it as a goal and work it.
@@ -116,5 +124,6 @@ query over goals (surface × primitive × attacker tier):
 
 ## End of every session
 
-Run `ledger.py build` again and fix every error. Then tell the human: the vectors you created or
+Run `ledger.py build` again and fix every error. If it says a note or script is not accounted for, cite it
+in a record or place it in `ledger/sources.yaml`. Then tell the human: the vectors you created or
 changed, the facts you added, and the follow-ups you left.

@@ -33,8 +33,36 @@ Sweep              SW-L001  one enumeration run and what it covered   sweeps/
 You write surfaces, sweeps, vectors (with their candidates and checks) and facts. `ledger.py build`
 computes every status above the checks, so nobody types "closed".
 
-**Tiers** are per engagement: `tiers:` in `ledger.yaml`, lowest privilege first. Order matters: a
-`needs: tier:X` above the vector's `attacker` blocks the candidate at that tier. **Vector keys** come
+**Tiers** are per engagement: `tiers:` in `ledger.yaml` maps each name to a **foothold** (where that
+attacker starts), lowest privilege first:
+
+```yaml
+tiers:
+  network: network-peer
+  app-visitor: app-visitor
+  agent-token: credential-holder
+  unpriv: local-user
+  container-root: container
+  svc: service-account
+positions_out:
+  vendor: out of the programme's scope
+```
+
+The footholds are the full list of starting positions, on the host, on the network and in the cloud. Every
+engagement accounts for all of them: a tier, or a reason under `positions_out`. `build` warns about any that
+has neither, and REVIEW.md's "Starting positions" table (the viewer's **Positions**) shows what's been found,
+tried and only listed from each one. This is the check that a whole direction wasn't forgotten, which
+enumerating surfaces on one machine can't tell you.
+
+Order matters: a `needs: tier:X` above the vector's `attacker` blocks the candidate at that tier. Keep
+positions apart when they can do different things. "In a container" hides whether the attacker is root
+there, which decides most container questions.
+
+**What the attacker gets** (`gain`) follows from the primitive, so nobody types it: code-exec,
+file-write, perm-change and mem-safety are `escalate`; file-read is `disclose`; integrity is `forge`;
+control is `unauth-access`; dos is `crash`. Privilege escalation and "unauthenticated" are answers to
+different questions: the second can mean an attacker with no account (footholds `network-peer`, `app-visitor`, `on-path`,
+`internet`) or an interface that doesn't check its caller (gain `unauth-access`). **Vector keys** come
 from [`catalog.yaml`](../catalog.yaml), plus any `catalog_add:` in `ledger.yaml`. Everything else is
 fixed by `schema.yaml`.
 
@@ -97,6 +125,12 @@ A `program` or `call-site` fact can only be cited by a vector of that program. A
 `applies_when` must be cited with `applies: "yes"` or `"no"` and a `why`: a host setting isn't a
 property of a binary, and it only covers the cases its `applies_when` describes.
 
+`controlled_by` says who can change a fact, and the build groups that into who **decides** it: `product`
+(vendor, build), `os` (os-default) or `admin` (product-config, customer-config). For anything the
+product doesn't decide, `on_default_install` says which way it is before anyone changes it. "An admin
+could turn it off" and "it's off out of the box" are different findings. From these the build works out,
+per candidate, what the status depends on and whether it would be the same on a default install.
+
 ## Follow-ups and review stamps
 
 Any vector, candidate, fact or surface can carry `followups`. `build` collects them into
@@ -143,8 +177,23 @@ Checked by `ledger.py build`, on top of the field checks:
 5. Candidate ids are unique within a vector.
 6. `status: verified` needs `verified_by`, different from `author`.
 7. IDs, folders and file names follow naming.md.
-8. A verified vector whose `build.agent` doesn't mention `current_builds` for its platform is
+8. A fact the product doesn't decide should say `on_default_install` (warning).
+9. A verified vector whose `build.agent` doesn't mention `current_builds` for its platform is
    flagged for re-check (warning).
+
+## Accounting for notes and scripts
+
+`paths.docs` and `paths.staging` in `ledger.yaml` list **every** folder with notes or scripts, reports
+and PoC packages included. `build` lists each file in them that no record names and no
+`evidence-for:` header ties to a record. Settle those in `ledger/sources.yaml`:
+
+```yaml
+staging/shm_*: {records: [S-L008]}                 # globs from the engagement folder
+staging/find_va.sh: {note: maps strings to addresses for the decompiler}
+```
+
+This shows that somebody placed each file, not that every idea in it was recorded. A script with no saved
+output is an `untested` candidate, whatever its comments expect.
 
 ## Build outputs
 
@@ -174,6 +223,38 @@ Where the target runs. `any` for both or neither.
 What the attacker gets. A goal is surface × primitive × attacker tier.
 
 `file-write` · `file-read` · `perm-change` · `code-exec` · `mem-safety` · `integrity` · `control` · `dos`
+
+#### `gain`
+
+Kind of finding, computed from the goal's primitive. The map filters on it.
+
+| value | meaning |
+|---|---|
+| `escalate` | privilege escalation: run code, write, or corrupt memory as something more privileged |
+| `disclose` | read what the attacker shouldn't |
+| `forge` | feed false data into something that trusts it |
+| `unauth-access` | use an interface that should have checked who is calling |
+| `crash` | stop or exhaust a component |
+
+#### `foothold`
+
+Every position an attacker can start from. Each tier in ledger.yaml maps to one. A position with no tier and no reason under `positions_out` is reported, so none is skipped silently.
+
+| value | meaning |
+|---|---|
+| `local-user` | an ordinary account on the host |
+| `container` | code already running inside a container on the host |
+| `service-account` | the product's own service account on the host |
+| `admin` | root, Administrator, or equivalent on the host |
+| `network-peer` | another machine that can send packets to the host; no account |
+| `app-visitor` | someone using an app the product instruments, so their requests pass through its hooks; no account on the host |
+| `on-path` | someone between the product and its cloud (network, proxy, DNS) |
+| `internet` | anyone, against the cloud's public endpoints; no account |
+| `credential-holder` | someone who has the product's own token or key, but no host |
+| `tenant-user` | an ordinary login in the customer's cloud tenant |
+| `tenant-admin` | someone who configures the customer's cloud tenant |
+| `other-tenant` | a customer of the same cloud, from a different tenant |
+| `vendor` | the vendor's cloud, update service or relay, acting maliciously or compromised |
 
 #### `record_status`
 
@@ -219,7 +300,29 @@ How far a fact reaches. Program and call-site facts can't protect another progra
 
 Who can change the fact. Anything not `vendor` or `build` may differ on a customer's machine.
 
-`vendor` · `build` · `os-default` · `product-config` · `customer-config`
+| value | meaning |
+|---|---|
+| `vendor` | fixed in the product's code or signing |
+| `build` | differs between builds of the product |
+| `os-default` | the operating system's default; an admin rarely changes it |
+| `product-config` | a product setting an admin can change |
+| `customer-config` | the customer's own choice (container runtime, hardening, layout) |
+
+#### `decided_by`
+
+Who decides whether a fact holds, computed from controlled_by.
+
+| value | meaning |
+|---|---|
+| `product` | built into the product, so the same on every install of that build |
+| `os` | the operating system's default, so it varies by distribution or version |
+| `admin` | a setting someone on site can change |
+
+#### `on_default_install`
+
+Is the fact true on a default install, before anyone changes a setting?
+
+`True` · `False` · `unknown`
 
 #### `applies`
 
@@ -237,13 +340,13 @@ Is the fact true on the current build / host? `false` marks a stale finding or a
 
 Kind of thing the attacker touches.
 
-`socket` · `port` · `pipe` · `shm` · `writable-dir` · `writable-file` · `exec-binary` · `parsed-input` · `crash-handler` · `kernel-device` · `mount` · `registry` · `service` · `ipc-other`
+`socket` · `port` · `pipe` · `shm` · `writable-dir` · `writable-file` · `exec-binary` · `parsed-input` · `crash-handler` · `kernel-device` · `mount` · `registry` · `service` · `ipc-other` · `outbound-channel` (a connection the product opens, such as agent to cloud) · `update-channel` (how new versions or content reach the host) · `pushed-config` (settings, commands or code the cloud sends down to the host) · `cloud-endpoint` (an API or console in the cloud, or a relay in front of it)
 
 #### `sweep_class`
 
 The enumeration that finds surfaces of this kind (commands in docs/sweep-classes.md).
 
-`file-caps` · `setuid-setgid` · `process-caps` · `world-writable-in-tree` · `paths-outside-tree` · `files-read-by-privileged-procs` · `tmp-files` · `unix-sockets-in-tree` · `unix-listeners-by-name` · `abstract-unix-sockets` · `tcp-udp-listeners-by-name` · `sysv-ipc` · `posix-shm` · `mqueue` · `watchdog-pipes` · `dbus` · `netlink` · `core-pattern` · `ld-so-preload` · `init-systemd-cron` · `ebpf-progs` · `container-injection-mounts` · `exec-classification-inputs` · `config-dir-perms` · `sdk-endpoint` · `fs-acl-programdata` · `fs-acl-programfiles` · `service-config` · `named-pipes-by-name` · `tcp-udp-listeners` · `alpc-ports` · `named-sections-object-manager` · `device-objects` · `registry-acl` · `scheduled-tasks` · `com-servers` · `dll-search-order` · `wer-crash-handlers`
+`file-caps` · `setuid-setgid` · `process-caps` · `world-writable-in-tree` · `paths-outside-tree` · `files-read-by-privileged-procs` · `tmp-files` · `unix-sockets-in-tree` · `unix-listeners-by-name` · `abstract-unix-sockets` · `tcp-udp-listeners-by-name` · `sysv-ipc` · `posix-shm` · `mqueue` · `watchdog-pipes` · `dbus` · `netlink` · `core-pattern` · `ld-so-preload` · `init-systemd-cron` · `ebpf-progs` · `container-injection-mounts` · `exec-classification-inputs` · `config-dir-perms` · `sdk-endpoint` · `fs-acl-programdata` · `fs-acl-programfiles` · `service-config` · `named-pipes-by-name` · `tcp-udp-listeners` · `alpc-ports` · `named-sections-object-manager` · `device-objects` · `registry-acl` · `scheduled-tasks` · `com-servers` · `dll-search-order` · `wer-crash-handlers` · `captured-traffic` · `tailed-log-files` · `plugin-interpreters` · `outbound-connections` · `pushed-commands` · `in-process-request-hooks` · `cloud-endpoints`
 
 #### `vector` keys (catalog.yaml)
 
@@ -254,8 +357,8 @@ Allowed `vector:` values per primitive. Engagements can add with `catalog_add:` 
 - **perm-change**: `chmod-chown-sinks` · `link-following` · `toctou` · `default-permissions`
 - **code-exec**: `command-injection` · `search-path` · `config-exec` · `privileged-helper` · `handler-dispatch`
 - **mem-safety**: `parser-input` · `integer-arithmetic` · `bounds` · `lifetime`
-- **integrity**: `unauth-ingest` · `identity-spoof` · `shared-state`
-- **control**: `missing-auth` · `weak-acl` · `exposed-dispatch`
+- **integrity**: `unauth-ingest` · `identity-spoof` · `shared-state` · `transport-trust` · `signature-check`
+- **control**: `missing-auth` · `weak-acl` · `exposed-dispatch` · `pushed-command` · `credential-scope` · `redirect`
 - **dos**: `crash` · `resource-exhaustion` · `state-poisoning`
 
 ### Records
@@ -273,7 +376,7 @@ One catalog entry worked for one goal (surface × primitive × attacker). Holds 
 | `surface` | `surface_id` | required |  |
 | `primitive` | [primitive](#primitive) | required |  |
 | `vector` | string | required | a key from catalog.yaml for this primitive |
-| `attacker` | `tier` | required | Attacker tier, from `tiers:` in ledger.yaml (lowest privilege first). Default unpriv, container-user, service-user, admin, cluster. |
+| `attacker` | `tier` | required | Attacker tier: a name from `tiers:` in ledger.yaml, lowest privilege first. Each name maps to a foothold there. |
 | `program` | string |  | the binary this vector is about; defaults to the surface's program |
 | `applicable` | boolean |  | false = this catalog vector can't apply here (give reason) |
 | `reason` | string |  |  |
@@ -304,6 +407,7 @@ Something true or false about the target that checks rest on (never about the at
 | `evidence_level` | [evidence_level](#evidence_level) |  |  |
 | `controlled_by` | [controlled_by](#controlled_by) |  |  |
 | `currently` | [currently](#currently) |  |  |
+| `on_default_install` | [on_default_install](#on_default_install) |  |  |
 | `observed` | string |  | where and when it was seen |
 | `breaks_if` | string |  | what would make it false |
 | `note` | string |  |  |
@@ -350,6 +454,15 @@ One enumeration run and what it covered. File: sweeps/SW-<P>NNN-<slug>.md
 | `followups` | list of [followup](#followup) |  |  |
 
 ### Parts
+
+#### `source_entry`
+
+Accounts for a note or script that no record cites by name. Keys in ledger/sources.yaml are paths from the engagement folder (globs allowed). Say which records cover it, or why nothing does.
+
+| field | type | | description |
+|---|---|---|---|
+| `records` | list of string |  |  |
+| `note` | string |  |  |
 
 #### `followup`
 
@@ -433,7 +546,7 @@ How the candidates were found. Blocked candidates close a vector only when compl
 
 | name | form |
 |---|---|
-| `tier` | Attacker tier, from `tiers:` in ledger.yaml (lowest privilege first). Default unpriv, container-user, service-user, admin, cluster. `^[a-z][a-z0-9-]*$` |
+| `tier` | Attacker tier: a name from `tiers:` in ledger.yaml, lowest privilege first. Each name maps to a foothold there. `^[a-z][a-z0-9-]*$` |
 | `date` | ISO date, YYYY-MM-DD. `^\d{4}-\d{2}-\d{2}` |
 | `fact_id` |  `^F-[LWMAIX]\d{3}$` |
 | `surface_id` |  `^S-[LWMAIX]\d{3}$` |

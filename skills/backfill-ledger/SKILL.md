@@ -30,7 +30,10 @@ turning a passage into a decision. Read it before your first decision, not after
    ```
    python scripts/scan_notes.py inventory --notes ENG/<notes> --scripts ENG/<scripts...> --base ENG --out ENG/backfill/inventory.md
    ```
-2. **Scaffold.** `python TOOL/ledger.py init ENG --name <engagement> --tiers <lowest first>`. Pick tiers
+2. **Scaffold.** `python TOOL/ledger.py init ENG --name <engagement> --tiers <lowest first>`, each as
+   `name=foothold` unless it's a default name. Then list **every** folder of notes, scripts, reports and
+   PoCs under `paths:` in `ledger.yaml`. A folder left out is never checked, and submitted reports and
+   PoC packages often hold the final, corrected result. Pick tiers
    from how the notes talk about attackers (unpriv, container user, the service account, admin, cluster).
 3. **Surfaces first.** One per thing an attacker can touch: listening sockets and pipes, world-writable
    dirs, setuid/cap binaries, shared memory, parsed inputs, crash handlers. Take them from the notes'
@@ -38,7 +41,7 @@ turning a passage into a decision. Read it before your first decision, not after
    `program:` (the binary that consumes it) and a `sweep_class`.
 4. **Facts.** Every sysctl, default, guard in the code, or build difference a check leans on.
    Give each one `scope` (host / program / call-site / build), `applies_when`, `evidence_level` and
-   `controlled_by`. Attacker abilities ("in the docker group", "has dtuser creds") are **not** facts:
+   `controlled_by`, and `on_default_install` for anything the product doesn't decide. Attacker abilities ("in the docker group", "has dtuser creds") are **not** facts:
    they're tiers or `needs:`.
 5. **Vectors for documented work.** For each finding, dead end or open lead in the notes, one vector
    (catalog key from `TOOL/catalog.yaml`) with candidates and checks. Write them into a decisions file
@@ -86,6 +89,20 @@ turning a passage into a decision. Read it before your first decision, not after
    ```
    Fix every cite-check problem: a citation that doesn't resolve is evidence nobody can follow.
    It also catches paraphrased anchors in records written before you.
+7. **Go back the other way: from each file to the map.** The worklist only searches for goals the ledger
+   already has. It can't find work on a surface, primitive or attacker position nobody recorded, and
+   it won't notice that a later report overturned a status. `build` lists the notes and scripts no record
+   accounts for. For each one, ask what it was trying to do and find that on the map:
+   - it's there: add the file to the record's evidence, or map it in `ENG/ledger/sources.yaml`
+     (`{records: [V-L014]}`; globs are fine for a run of iterations);
+   - it isn't: add the surface, tier or vector. A script with no saved output is `untested`, whatever its
+     comments expect;
+   - it's a helper, cleanup or an empty file: `{note: why}` in `sources.yaml`.
+
+   Read reports, amendments and "correction" sections last and let them win over earlier notes. Then look at
+   "Starting positions" in REVIEW.md. A position the notes worked but the table calls "not asked" is a missed
+   record, and "not first-line" in the notes usually marks one. For positions the notes never mention, list the
+   interfaces that a binary, config file or vendor doc shows exist, as `untested`, and tell the user.
 
 ## Decisions file
 
@@ -98,6 +115,7 @@ facts:                                   # optional; ref names are local to this
     applies_when: the link sits in a sticky world-writable dir, and ...
     evidence_level: observed
     controlled_by: os-default
+    on_default_install: true
 vectors:
   - goal: "S-L005:file-write@unpriv"      # surface:primitive@tier (or "@s1:..." for a new surface)
     vector: write-sinks                   # catalog key
@@ -122,6 +140,7 @@ stamps, and refuses the whole file if any entry is malformed. It never edits exi
 ## Report back
 
 Tell the user, briefly:
+- how many notes and scripts are accounted for, and anything the reverse pass (step 7) added or overturned;
 - rows before and after (not started, open, closed, found), and how many decisions of each kind you made;
 - which goals moved, and that a goal stays open while any catalog row is unstarted (a backfill rarely closes goals);
 - the follow-ups flagged `next`; they're the cheapest real progress;

@@ -18,7 +18,10 @@ any schema error.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -37,7 +40,7 @@ except ImportError:  # pragma: no cover
 
 FOLDERS = {"sweep": "sweeps", "surface": "surfaces", "fact": "facts", "vector": "vectors"}
 PRIMITIVES = schema.values("primitive")
-DEFAULT_TIERS = ["unpriv", "container-user", "service-user", "admin", "cluster"]
+DEFAULT_TIERS = attack_tree.DEFAULT_TIERS
 STATUSES = schema.values("record_status")
 
 # ---- naming (docs/naming.md)
@@ -164,7 +167,7 @@ def vector_functions(v):
 
 
 # ---------------------------------------------------------------- analysis
-def analyse(records, staging: Path | None, docs: Path | None):
+def analyse(records, staging: list[Path]):
     surfaces = [r for r in records.values() if r["type"] == "surface"]
     sweeps = [r for r in records.values() if r["type"] == "sweep"]
     covered = defaultdict(set)
@@ -173,43 +176,76 @@ def analyse(records, staging: Path | None, docs: Path | None):
     blind = [s for s in surfaces if s.get("sweep_class") and s["sweep_class"] not in covered[s["platform"]]]
     untagged = [s for s in surfaces if not s.get("sweep_class")]
 
-    orphans = None
-    if staging and staging.is_dir():
-        referenced = set()
-        for c in (r for r in records.values() if r["type"] == "vector"):
-            for s in as_list((c.get("evidence") or {}).get("scripts")):
-                referenced.add(Path(str(s)).name)
-        doc_text = ""
-        if docs and docs.is_dir():
-            doc_text = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in docs.rglob("*.md"))
-        files = sorted(p.name for p in staging.iterdir() if p.is_file())
-        script_issues = []
-        for f in files:
-            issues = []
-            if not SCRIPT_RE.match(f):
-                issues.append("name not <area>_<verb>[_detail].<ext>")
-            if ITER_RE.search(f):
-                issues.append("iteration suffix")
-            try:
-                head = "".join((staging / f).open(encoding="utf-8", errors="replace").readlines()[:10])
-            except OSError:
-                head = ""
-            if "evidence-for:" not in head:
-                issues.append("no '# evidence-for:' header")
-            if issues:
-                script_issues.append((f, issues))
-        orphans = {
-            "total": len(files),
-            "script_issues": script_issues,
-            "not_in_ledger": [f for f in files if f not in referenced],
-            "not_in_ledger_or_docs": [f for f in files if f not in referenced
-                                      and not re.search(r"(?<![\w.-])" + re.escape(f) + r"(?![\w.-])", doc_text)],
-        }
-    return dict(blind=blind, untagged=untagged, orphans=orphans)
+    script_issues, total = [], 0
+    for f in sorted(p for d in staging if d.is_dir() for p in d.iterdir() if p.is_file()):
+        total += 1
+        issues = []
+        if not SCRIPT_RE.match(f.name):
+            issues.append("name not <area>_<verb>[_detail].<ext>")
+        if ITER_RE.search(f.name):
+            issues.append("iteration suffix")
+        try:
+            with f.open(encoding="utf-8", errors="replace") as fh:
+                head = "".join(line for line, _ in zip(fh, range(10)))
+        except OSError:
+            head = ""
+        if "evidence-for:" not in head:
+            issues.append("no '# evidence-for:' header")
+        if issues:
+            script_issues.append((f.name, issues))
+    return dict(blind=blind, untagged=untagged, scripts=total, script_issues=script_issues)
+
+
+def account_sources(root: Path, records, docs, staging):
+    """Every note and script in the engagement, and which records it ended up in.
+
+    A file is accounted for if a record names it, if its `evidence-for:` header names a record, or if
+    ledger/sources.yaml does (records: [...] or note: why nothing came of it). What's left over is work
+    somebody did that the map doesn't show."""
+    errors, warnings, eng = [], [], root.parent
+    path = root / "sources.yaml"
+    entries = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+    s = copy.deepcopy(schema.load())
+    checker = schema.Validator(s).js.Draft7Validator({**s["definitions"]["source_entry"], "definitions": s["definitions"]})
+    good = {}
+    for pat, e in entries.items():
+        probs = [x.message for x in checker.iter_errors(e)]
+        probs += [f"{r} does not exist" for r in as_list((e or {}).get("records") if isinstance(e, dict) else None)
+                  if r not in records]
+        errors += [f"sources.yaml: {pat}: {p}" for p in probs]
+        if not probs:
+            good[pat] = e
+    named = defaultdict(set)
+    for rid, r in records.items():
+        for tok in set(re.findall(r"[\w.\-]+\.\w+", json.dumps(r, default=str))):
+            named[tok].add(rid)
+    out, used = [], set()
+    for kind, dirs in (("note", docs), ("script", staging)):
+        for d in dirs:
+            if not d.is_dir():
+                warnings.append(f"ledger.yaml: paths: {d} is not a folder")
+                continue
+            for f in sorted(p for p in d.rglob("*") if p.is_file()):
+                rel = f.relative_to(eng).as_posix() if f.is_relative_to(eng) else f.as_posix()
+                recs, notes = set(named.get(f.name, ())), []
+                for pat, e in good.items():
+                    if fnmatch.fnmatchcase(rel, pat):
+                        used.add(pat)
+                        recs |= set(e.get("records") or [])
+                        notes += [e["note"]] if e.get("note") else []
+                if f.suffix in (".sh", ".py", ".ps1", ".c", ".cs", ".js"):
+                    with f.open(encoding="utf-8", errors="replace") as fh:
+                        for line, _ in zip(fh, range(10)):
+                            if "evidence-for:" in line:
+                                recs |= {x for x in re.findall(r"\b(?:V|F|S|SW)-[LWMAIX]\d{3}\b", line) if x in records}
+                                notes += ["scratch"] if "scratch" in line else []
+                out.append({"path": rel, "kind": kind, "records": sorted(recs), "note": "; ".join(notes)})
+    warnings += [f"sources.yaml: {p} matches no file" for p in good if p not in used]
+    return out, errors, warnings
 
 
 # ---------------------------------------------------------------- REVIEW.md
-def review_md(records, errors, warnings, an, tree_lines=()):
+def review_md(records, errors, warnings, an, tree_lines=(), sources=()):
     vectors = [r for r in records.values() if r["type"] == "vector"]
     out = ["# Ledger review", "",
            "Generated by `ledger.py`. Start at the top; each section is a reviewer work queue.", ""]
@@ -255,14 +291,13 @@ def review_md(records, errors, warnings, an, tree_lines=()):
         out.append(f"  - missing: {', '.join(as_list(s.get('classes_missing'))) or '_none listed_'}")
     out.append("")
 
-    if an["orphans"] is not None:
-        o = an["orphans"]
-        out.append("## Scripts in staging not cited as evidence")
-        out.append("")
-        out.append(f"Not cited by any record: {len(o['not_in_ledger'])} of {o['total']} scripts. "
-                   f"Not mentioned in any doc either: {len(o['not_in_ledger_or_docs'])}.")
-        out.append("")
-        si = o["script_issues"]
+    if sources:
+        loose = [x for x in sources if not x["records"] and not x["note"]]
+        sec("Notes and scripts not accounted for", loose, lambda x: f"- `{x['path']}` ({x['kind']})")
+        out += [f"{len(sources) - len(loose)} of {len(sources)} files are cited by a record or explained in "
+                "`sources.yaml`.", ""]
+    if an["scripts"]:
+        si = an["script_issues"]
         tally = defaultdict(int)
         for _, iss in si:
             for i in iss:
@@ -270,12 +305,9 @@ def review_md(records, errors, warnings, an, tree_lines=()):
         out.append("")
         out.append("## Naming")
         out.append("")
-        out.append(f"Scripts (docs/naming.md): {len(si)} of {o['total']} scripts have issues: "
+        out.append(f"Scripts (docs/naming.md): {len(si)} of {an['scripts']} scripts have issues: "
                    + ", ".join(f"{n} {k}" for k, n in sorted(tally.items())) + ".")
         out.append("")
-        out.append("<details><summary>Not in ledger or docs</summary>\n")
-        out.append(", ".join(f"`{f}`" for f in o["not_in_ledger_or_docs"]))
-        out.append("\n</details>")
         out.append("")
     return "\n".join(out)
 
@@ -332,9 +364,10 @@ def cmd_build(a) -> int:
         sys.exit(f"no ledger at {root} (use --root, or run `ledger.py init` first)")
     cfg_path = root / "ledger.yaml"
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+    cfg.setdefault("tiers", DEFAULT_TIERS)
     paths = cfg.get("paths") or {}
-    docs = a.docs or ((root / paths["docs"]).resolve() if paths.get("docs") else None)
-    staging = a.staging or ((root / paths["staging"]).resolve() if paths.get("staging") else None)
+    docs = a.docs or [(root / p).resolve() for p in as_list(paths.get("docs"))]
+    staging = a.staging or [(root / p).resolve() for p in as_list(paths.get("staging"))]
     out = a.out or root / "build"
     out.mkdir(parents=True, exist_ok=True)
 
@@ -345,21 +378,29 @@ def cmd_build(a) -> int:
     terrs, twarns = attack_tree.validate(records, cfg, catalog)
     errors += terrs
     warnings += twarns
-    an = analyse(records, staging, docs)
+    an = analyse(records, staging)
+    sources, serrs, swarns = account_sources(root, records, docs, staging)
+    errors += serrs
+    warnings += swarns
     data = attack_tree.export(records, cfg, catalog, errors, warnings)
     data["enums"] = schema.enums()
+    # the viewer refuses a build made with another schema, since it reads values from it
+    data["schema"] = hashlib.sha256((HERE / "schema.yaml").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
     (out / "ledger.json").write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
     (out / "schema.json").write_text(json.dumps(schema.resolved(cfg, catalog), indent=1), encoding="utf-8")
 
-    review = review_md(records, errors, warnings, an, attack_tree.review_section(data))
+    review = review_md(records, errors, warnings, an, attack_tree.review_section(data), sources)
     (out / "REVIEW.md").write_text(review, encoding="utf-8")
     (out / "TODO.md").write_text(attack_tree.todo_md(data), encoding="utf-8")
     msg = [f"{sum(r['type'] == 'vector' for r in records.values())} vectors, "
            f"{sum(r['type'] == 'surface' for r in records.values())} surfaces; "
            f"{len(errors)} errors, {len(warnings)} warnings", f"wrote {out / 'REVIEW.md'}",
            f"wrote {out / 'ledger.json'} (open it with viz/: npm start -- {out / 'ledger.json'})"]
-    if docs is None or staging is None:
-        msg.append("note: set paths.docs / paths.staging in ledger.yaml for the uncited-scripts report")
+    loose = [s for s in sources if not s["records"] and not s["note"]]
+    if sources:
+        msg.insert(1, f"sources: {len(sources)} notes and scripts, {len(loose)} not accounted for")
+    if not docs or not staging:
+        msg.append("note: list every notes and scripts folder under paths.docs / paths.staging in ledger.yaml")
     if a.ranges:
         n, missing = write_ezcov(records, a.ranges, out / "ezcov", a.ezcov_relative,
                                  {k: v["status"] for k, v in data.get("vectors", {}).items()})
@@ -416,7 +457,7 @@ def cmd_check(a) -> int:
             print(f"ERROR {f.name}: can't read frontmatter: {e}")
             bad += 1
             continue
-        fm["_path"] = str(f.relative_to(root)) if root else f.name
+        fm["_path"] = f.relative_to(root).as_posix() if root else f.name
         probs = checker.errors(fm) + check_naming(fm)
         for p in probs:
             print(f"ERROR {p}")
@@ -437,8 +478,15 @@ def cmd_init(a) -> int:
         keep = led / folder / ".gitkeep"
         if not any((led / folder).iterdir()):
             keep.write_text("", encoding="utf-8")
+    tiers = {}
+    for t in a.tiers:
+        name, _, foothold = t.partition("=")
+        tiers[name] = foothold or DEFAULT_TIERS.get(name)
+        if tiers[name] not in attack_tree.FOOTHOLDS:
+            sys.exit(f"tier {name}: say where it starts, e.g. {name}=local-user (one of {', '.join(attack_tree.FOOTHOLDS)})")
     subs = {
-        "{{NAME}}": a.name, "{{TOOL}}": str(HERE), "{{TIERS}}": ", ".join(a.tiers),
+        "{{NAME}}": a.name, "{{TOOL}}": str(HERE), "{{TIERS}}": ", ".join(tiers),
+        "{{TIERS_YAML}}": "\n".join(f"  {k}: {v}" for k, v in tiers.items()),
         "{{DOCS}}": a.docs, "{{STAGING}}": a.staging,
         # same folders as seen from the engagement root, where AGENTS.md lives
         "{{DOCS_AT_ROOT}}": a.docs[3:] if a.docs.startswith("../") else f"ledger/{a.docs}",
@@ -543,15 +591,17 @@ def main(argv=None):
     b = sub.add_parser("build", help="validate the ledger and write build/REVIEW.md, TODO.md, ledger.json")
     b.add_argument("--root", type=Path, default=None, help="ledger folder (default ./ledger)")
     b.add_argument("--out", type=Path, default=None, help="default: <root>/build")
-    b.add_argument("--staging", type=Path, help="scripts folder (overrides paths.staging)")
-    b.add_argument("--docs", type=Path, help="analysis notes folder (overrides paths.docs)")
+    b.add_argument("--staging", type=Path, nargs="+", help="scripts folders (override paths.staging)")
+    b.add_argument("--docs", type=Path, nargs="+", help="analysis notes folders (override paths.docs)")
     b.add_argument("--ranges", type=Path, help="function ranges CSV (tools/ExportFunctionRanges.py) → EZCOV")
     b.add_argument("--ezcov-relative", action="store_true", help="EZCOV offsets relative to image base")
 
     i = sub.add_parser("init", help="scaffold ledger/, ledger.yaml and an AGENTS.md handoff in an engagement folder")
     i.add_argument("engagement", type=Path)
     i.add_argument("--name", required=True, help="engagement name, e.g. acme-agent")
-    i.add_argument("--tiers", nargs="+", default=DEFAULT_TIERS, help="attacker tiers, lowest first")
+    i.add_argument("--tiers", nargs="+", default=list(DEFAULT_TIERS), metavar="NAME[=FOOTHOLD]",
+                   help="attacker tiers, lowest first (default: one or more for every starting position). Names other "
+                        f"than {', '.join(DEFAULT_TIERS)} need a foothold, one of {', '.join(attack_tree.FOOTHOLDS)}")
     i.add_argument("--docs", default="../notes", help="notes folder, relative to ledger/ (default ../notes)")
     i.add_argument("--staging", default="../staging", help="scripts folder, relative to ledger/")
 

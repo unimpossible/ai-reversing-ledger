@@ -6,8 +6,10 @@
 #
 # Engagements may ADD vectors in ledger.yaml (`catalog_add:`). They cannot remove one:
 # to skip a vector, write its record with `applicable: false` and a reason, so the skip
-# is visible and reviewable. Bump `version` when you change this file.
-version: 1
+# is visible and reviewable. An entry with `classes:` only applies to surfaces of those
+# classes. `cwe:` is for writing up a finding at the end; nothing is decided by it.
+# Bump `version` when you change this file.
+version: 3
 
 file-write:
   write-sinks:
@@ -17,17 +19,14 @@ file-write:
   path-traversal:
     title: Path traversal
     cwe: [CWE-22, CWE-23]
-    capec: [CAPEC-126]
     ask: Can attacker-controlled bytes reach a path component (../, absolute paths, drive letters, NT object paths)?
   link-following:
     title: Link following
     cwe: [CWE-59, CWE-61, CWE-62, CWE-64, CWE-65]
-    capec: [CAPEC-132]
     ask: Can the attacker plant a symlink, hardlink, junction, mount point or object-manager link anywhere along the path before the privileged open?
   toctou:
     title: Check/use race
     cwe: [CWE-367]
-    capec: [CAPEC-29, CAPEC-27]
     ask: Is there a window between validating a path (exists, owner, realpath, guard) and opening it?
   temp-file:
     title: Insecure temp file
@@ -140,6 +139,17 @@ integrity:
     cwe: [CWE-345]
     ask: Shared memory, queues or files a privileged consumer trusts without verifying authenticity.
 
+  transport-trust:
+    title: Peer not verified
+    cwe: [CWE-295, CWE-319, CWE-757]
+    classes: [outbound-channel, update-channel]
+    ask: Is the server certificate and host name checked on every path, including custom CAs, proxies, missing CA files and fallback addresses? What happens when the check fails?
+  signature-check:
+    title: Content not authenticated
+    cwe: [CWE-347, CWE-494]
+    classes: [update-channel, pushed-config]
+    ask: Is downloaded or pushed content signed, checked before use, bound to its name and version, and protected against rollback?
+
 control:
   missing-auth:
     title: Channel without authentication
@@ -153,6 +163,22 @@ control:
     title: Exposed dispatch
     cwe: [CWE-749]
     ask: Handler registries or message types reachable beyond their intended callers.
+
+  pushed-command:
+    title: Remote command reaches the host
+    cwe: [CWE-862, CWE-269]
+    classes: [pushed-config]
+    ask: List every setting and action the cloud can push. Which permission does each need, and what can it make the host do?
+  credential-scope:
+    title: Credential works too widely
+    cwe: [CWE-863, CWE-639]
+    classes: [cloud-endpoint]
+    ask: What can a holder of this credential or role do beyond their own host, user or tenant? Is it bound to anything?
+  redirect:
+    title: Endpoint redirected
+    cwe: [CWE-441, CWE-350]
+    classes: [outbound-channel, update-channel]
+    ask: Can the attacker change where the product connects (server list, proxy, DNS, config, pushed address)?
 
 dos:
   crash:

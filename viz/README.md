@@ -1,7 +1,7 @@
 # ledger map (viz/)
 
 A drill-down map of a v0.3 ledger build: **program → surface → goal → vector → case**, with the
-facts the checks rest on in an Environment strip at the top. You can triage from it: mark cases
+facts the checks rest on in decks of cards at the top. You can triage from it: mark cases
 not feasible, rule out vectors, flag follow-ups, and read the cited evidence. Every edit is written
 back into the ledger's markdown records, so it shows up in `git diff` like any other change.
 
@@ -23,22 +23,47 @@ cross-origin writes, because the ledger holds undisclosed findings.
 
 ## Reading the map
 
-- **Order and colour:** attacker-favourable first, closed work last and greyed out. *Hide closed*
-  drops blocked and closed nodes, except the one you have selected and anything a what-if changed.
-  *Hide not started* drops catalog vectors nobody has a record for.
+- **From / Gets / Depends on:** the filters: where the attacker starts, what they get, and what the answer
+  depends on. Tick several in one menu to see any of them; the three menus combine. The number is how many goals
+  (or cases, for *Depends on*) are left, so `0` is a question nobody has asked. Program and surface statuses
+  count only what passes. *Depends on* uses the facts that decide a case: its guards if it's blocked, otherwise
+  what it needs.
+- **View:** sort by status (attacker-favourable first, closed work last and greyed) or by newest first, and hide
+  closed or not-started nodes. The button is outlined while something is hidden. Hiding closed nodes keeps the one
+  you have selected and anything a what-if changed. Recency uses the newest date on a case's checks and
+  follow-ups, else its file's modification time, which a fresh `git clone` resets.
+- **Facts:** three decks, by who decides the fact: the product, the operating system, or an admin. Click a deck to
+  fan out its cards. Hover a card to outline every case that cites it, click it for its record, or flip its switch
+  to ask what changes if it were the other way. Orange marks what to be careful with: weak evidence, false on the
+  current build, or not known to be the default. Fact IDs in the side panel open the record too.
+- **Positions:** every place an attacker can start (host, network, cloud) against what they get: found, tried,
+  or only listed. Click a cell to filter the map to it. Positions ruled out in `ledger.yaml` show the reason.
+- **♡** in the side panel saves a vector or case for you to come back to. Saved ones get a ♥ on the map and are listed
+  under **Saved** in the header. They're kept in your browser's local storage per engagement, not in the ledger, so
+  agents never see them, and another browser or port has its own list. For work that needs doing, use a follow-up.
+- **Find:** opens only the branches that lead to a match; everything else is collapsed and greyed.
+  Clearing it puts back what was open before.
+- **Footer:** goals per status for whatever the filters leave. Hover a status for what it means.
 - **Stripe and label:** the computed status. Red = found, orange = found if a fact holds,
   purple = disputed, amber = open, blue = closed only by a fact, grey = closed. Dashed boxes are
   catalog vectors nobody has started.
 - **R C E** on a case: reach, control, effect. All three must hold.
 - **Pills** under a case:
-  - `blocked if A-…`: a guard;
-  - `works if A-…`: a requirement;
+  - `blocked if F-…`: a guard;
+  - `works if F-…`: a requirement;
   - `needs …`: an attacker precondition; click it to jump there;
-  - `A-… doesn't apply`.
+  - `F-… doesn't apply`.
   ⚠ marks a weak fact or a precondition that isn't found.
 - **⚑n** shows open follow-ups. On a collapsed node it counts everything underneath.
-- **Environment:** hover a fact to outline every case that cites it. Click it for "what if this
-  is false?"; right-click it for its record.
+
+Drag the side panel's left edge to resize it, or focus the edge and use ← →. Double-click it for the default width.
+
+The page opens as you left it: filters, sort, what's hidden, open decks and branches, the open record, the
+side panel's width and the scroll position. They're kept in one cookie per engagement in your browser. A search or a what-if isn't kept, so
+the map never opens showing something the ledger doesn't say.
+
+If the page shows a build message instead of the map, the ledger didn't build or was built by another version
+of the tool; the message says what to run.
 
 ## Editing
 
@@ -49,7 +74,7 @@ cross-origin writes, because the ledger holds undisclosed findings.
 | vector | **Mark n/a…** / **Undo n/a** | `applicable: false` + `reason` |
 | not-started vector | **Start this vector**, **Mark n/a…**, **Follow up…** | creates the record with `ledger.py new vector` first |
 | vector, fact, surface | **Edit notes** | the record's markdown body |
-| fact | **Edit fact…** | `evidence_level`, `controlled_by`, `currently`, `applies_when` |
+| fact | **Edit fact…** | `evidence_level`, `controlled_by`, `currently`, `on_default_install`, `applies_when` |
 | anything | **Follow up…** | appends to `followups:` |
 
 Every edit is checked against `schema.yaml` before it's kept: a value the schema doesn't allow is

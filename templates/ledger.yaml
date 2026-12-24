@@ -1,15 +1,22 @@
 # Ledger configuration for {{NAME}}, read by ledger.py
 engagement: {{NAME}}
-# Attacker tiers, lowest privilege first. Vectors use these names in `attacker` and `needs: tier:<name>`.
-tiers: [{{TIERS}}]
+# Attacker tiers, lowest privilege first, each with where it starts (its foothold). Vectors use the names
+# in `attacker` and `needs: tier:<name>`. `ledger.py schema` lists the footholds.
+tiers:
+{{TIERS_YAML}}
+# Positions nobody will work here, and why (programme scope, no such component). build warns about any
+# starting position that has neither a tier nor a reason.
+# positions_out:
+#   other-tenant: the programme forbids touching accounts we don't own
 # Builds under test now. Verified vectors whose build.agent doesn't mention it are flagged for re-check.
 current_builds:
   linux: null
   windows: null
-# Folders relative to this ledger/ folder. Used for the "scripts nobody cites" report.
+# EVERY folder that holds notes or scripts, relative to this ledger/ folder (reports and PoC folders too).
+# build lists each file no record accounts for; a folder missing here is never checked.
 paths:
-  docs: {{DOCS}}
-  staging: {{STAGING}}
+  docs: [{{DOCS}}]
+  staging: [{{STAGING}}]
 # Extra vectors for this engagement, added to catalog.yaml (you can add, not remove):
 # catalog_add:
 #   file-write:
