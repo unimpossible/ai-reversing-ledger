@@ -328,11 +328,12 @@ function drawNode(n, layer, hot, flipped, q) {
   if (updated(n)[0]) el('title', {}, g).textContent = `updated ${new Date(updated(n)[0]).toLocaleDateString()}`;
   el('rect', { class: 'box', width: n.w, height: n.h, rx: 6 }, g);
   el('rect', { x: 0, y: 0, width: 4, height: n.h, rx: 2, fill: color(st) }, g);
-  const room = n.w - 22 - stText(st).length * 6.3;
+  const room = n.w - 22 - stText(st).length * 6.3 - (saved().has(n.id) ? 14 : 0);
   const t = el('text', { x: 12, y: 16 }, g); t.textContent = trunc(n.label, Math.floor(room / 6.6));
   const s = el('text', { x: 12, y: 31, class: 'sub' }, g);
   const sl = el('text', { x: n.w - 8, y: 16, 'text-anchor': 'end', class: 'stl', fill: color(st) }, g);
   sl.textContent = stText(st);
+  if (saved().has(n.id)) el('text', { x: n.w - 13 - stText(st).length * 6.3, y: 16, 'text-anchor': 'end', class: 'heart' }, g).textContent = '♥';
   let caretW = 0;
   if (n.children.length) {
     const c = el('text', { x: n.w - 8, y: 31, 'text-anchor': 'end', class: 'caret' }, g);
@@ -436,6 +437,7 @@ const mdBlock = text => (text && text.trim() ? `<div class="markdown body-md">${
 
 function panel(n) {
   panelFact = null;
+  drawHeart(n);
   const P = $('#panel'), st = status(n);
   let h = '';
   if (n.type === 'program') {
@@ -518,6 +520,7 @@ function factPanel(fid) {
   if (!D.facts[fid]) return toast(`No record for ${fid}`, true);
   if (panelFact !== fid) $('#panel').scrollTop = 0;
   panelFact = fid;
+  drawHeart(null);
   $('#side').hidden = false;
   const from = nodes.get(selected);
   const f = D.facts[fid], c = f.cited, fl = f.flips;
@@ -676,7 +679,7 @@ function refresh(data) {
   build(); sortRoots();
   if (!viewLoaded) loadView();
   if (!expanded.size && !query) roots.forEach(r => expanded.add(r.id));
-  drawFilters(); legend(); drawFacts(); draw(); todoCount();
+  drawFilters(); legend(); drawFacts(); draw(); todoCount(); drawSaved();
   if (panelFact && D.facts[panelFact]) factPanel(panelFact);
   else if (selected && nodes.get(selected)) panel(nodes.get(selected));
   if (nodes.get(selected)) crumbs(nodes.get(selected));
@@ -719,11 +722,78 @@ document.addEventListener('keydown', e => {
   if (!$('#side').hidden) closePanel();
 });
 
+// ---------------------------------------------------------------- saved: vectors and cases to come back to
+// Kept in this browser's local storage, one list per engagement. Never written to the ledger, so agents don't see it.
+const savedKey = () => 'saved_' + engagementKey();
+let savedIds = null;
+function saved() {
+  if (!savedIds) {
+    try { savedIds = new Set([].concat(JSON.parse(localStorage.getItem(savedKey())) || [])); } catch { savedIds = new Set(); }
+  }
+  return savedIds;
+}
+function toggleSaved(id) {
+  const on = !saved().has(id);
+  saved()[on ? 'add' : 'delete'](id);
+  try { localStorage.setItem(savedKey(), JSON.stringify([...saved()])); } catch (e) { toast(`Couldn't save: ${e.message}`, true); }
+  drawSaved(); draw();
+  if (!panelFact) drawHeart(nodes.get(selected));
+}
+function drawHeart(n) {
+  const b = $('#heart');
+  b.hidden = !n || !['row', 'candidate'].includes(n.type);
+  if (b.hidden) return;
+  const on = saved().has(n.id);
+  b.textContent = on ? '♥' : '♡';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', on);
+  b.title = on ? 'Remove from Saved' : 'Save';
+  b.setAttribute('aria-label', b.title);
+  b.onclick = () => toggleSaved(n.id);
+}
+function drawSaved() {
+  // a record that has gone from the ledger stays in the list's storage, in case it comes back, but isn't shown
+  const list = [...saved()].map(id => nodes.get(id)).filter(Boolean).reverse();
+  $('#b-saved').innerHTML = `Saved${list.length ? ` <b>${list.length}</b>` : ''}`;
+  $('#m-saved').innerHTML = list.map(n => {
+    const path = [];
+    for (let p = n.parent; p; p = p.parent) path.unshift(p.label);
+    return `<div class="saved"><button class="go" data-id="${esc(n.id)}" title="${esc(n.label)}"><span><b>${esc(n.label)}</b></span>
+      <span class="hint">${esc(path.join(' › '))}</span></button>${stBadge(status(n))}<button class="icon unsave" data-id="${esc(n.id)}" title="Remove from Saved" aria-label="Remove ${esc(n.label)} from Saved">♥</button></div>`;
+  }).join('') || '<div class="hint">Nothing saved yet. Use ♡ on a vector or case.</div>';
+  $('#m-saved').querySelectorAll('.go').forEach(b => b.onclick = () => { $('#m-saved').hidePopover(); focus(b.dataset.id); });
+  $('#m-saved').querySelectorAll('.unsave').forEach(b => b.onclick = () => toggleSaved(b.dataset.id));
+}
+addEventListener('storage', e => { if (D && e.key === savedKey()) { savedIds = null; drawSaved(); draw(); if (!panelFact) drawHeart(nodes.get(selected)); } });   // another tab
+
+// ---------------------------------------------------------------- side panel width: drag its left edge, or arrow keys on it
+let panelWidth = null;                    // null = the stylesheet's default
+function setPanelWidth(w) {
+  panelWidth = w === null ? null : Math.round(Math.max(280, Math.min(w, Math.max(280, innerWidth - 240))));
+  $('#side').style.width = panelWidth === null ? '' : `${panelWidth}px`;
+  saveView();
+}
+const grip = $('#grip');
+grip.onpointerdown = e => {
+  if (e.button) return;
+  e.preventDefault();
+  grip.focus({ focusVisible: false }); grip.setPointerCapture(e.pointerId); grip.classList.add('drag');
+  const edge = e.clientX + $('#side').offsetWidth;
+  grip.onpointermove = m => setPanelWidth(edge - m.clientX);
+};
+grip.onlostpointercapture = () => { grip.onpointermove = null; grip.classList.remove('drag'); };
+grip.ondblclick = () => setPanelWidth(null);
+grip.onkeydown = e => {
+  const step = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
+  if (step) { e.preventDefault(); setPanelWidth($('#side').offsetWidth + step); }
+};
+
 // ---------------------------------------------------------------- the last view, kept in a cookie per engagement
-// Filters, sort, what's hidden, open decks, open branches, the record in the panel and the scroll position.
+// Filters, sort, what's hidden, open decks, open branches, the record in the panel, its width and the scroll position.
 // Not kept: the search text and a what-if, so the map never opens showing something that isn't in the ledger.
 let viewLoaded = false, viewTimer = 0;
-const viewCookie = () => 'view_' + String(D.engagement || 'ledger').replace(/[^\w-]/g, '_');
+const engagementKey = () => String(D.engagement || 'ledger').replace(/[^\w-]/g, '_');
+const viewCookie = () => 'view_' + engagementKey();
 // five characters per open branch: a hash of its id
 const short = id => { let h = 2166136261; for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return ((h >>> 0) % 36 ** 5).toString(36).padStart(5, '0'); };
 const depthOf = n => (n.parent ? 1 + depthOf(n.parent) : 0);
@@ -740,7 +810,7 @@ function writeView() {
   const open = (query ? beforeSearch : [...expanded]).map(id => nodes.get(id)).filter(n => n && n.children.length)
     .sort((a, b) => depthOf(a) - depthOf(b)).slice(0, MAX_BRANCHES);
   const v = { f: [...filt.foothold], g: [...filt.gain], r: [...filt.rests], s: sortBy, c: +hideClosed, n: +hideNotStarted, d: [...openDecks],
-    sel: selected, pf: panelFact, at: [Math.round(cv.scrollLeft), Math.round(cv.scrollTop)], x: open.map(n => short(n.id)).join('') };
+    sel: selected, pf: panelFact, w: panelWidth, at: [Math.round(cv.scrollLeft), Math.round(cv.scrollTop)], x: open.map(n => short(n.id)).join('') };
   document.cookie = `${viewCookie()}=${encodeURIComponent(JSON.stringify(v))}; path=/; max-age=31536000; samesite=strict`;
 }
 addEventListener('pagehide', () => { if (viewLoaded) writeView(); });
@@ -761,6 +831,7 @@ function loadView() {
   if (typeof v.x === 'string') { const open = new Set(v.x.match(/.{5}/g)); for (const id of nodes.keys()) if (open.has(short(id))) expanded.add(id); }
   if (nodes.has(v.sel)) selected = v.sel;
   if (D.facts[v.pf]) panelFact = v.pf;
+  if (v.w > 0) setPanelWidth(+v.w);
   if (Array.isArray(v.at)) requestAnimationFrame(() => $('#canvas').scrollTo(+v.at[0] || 0, +v.at[1] || 0));
 }
 load();
